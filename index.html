@@ -1,0 +1,2843 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CW Chu College — 3D Campus, 3D CUHK Map & Food Hub</title>
+  <link href="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.css" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-canvas: #0d1219;
+      --glass-bg: rgba(15, 19, 26, 0.86);
+      --glass-bg-hover: rgba(26, 33, 44, 0.94);
+      --glass-border: rgba(255, 255, 255, 0.12);
+      --glass-border-strong: rgba(255, 255, 255, 0.24);
+      --text-primary: #f4f6f8;
+      --text-secondary: #aeb9c8;
+      --text-muted: #7c8899;
+      --accent: #e5b84b;
+      --accent-soft: rgba(229, 184, 75, 0.16);
+      --accent-hover: #f3ca64;
+      --green: #4ade80;
+      --green-soft: rgba(74, 222, 128, 0.14);
+      --blue: #60a5fa;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --shadow-lg: 0 20px 50px rgba(0, 0, 0, 0.45);
+      --transition: 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg-canvas); color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top-Center Floating View Switcher (CWC 3D ↔ CUHK Map) */
+    .view-switcher {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 25;
+      display: inline-flex; align-items: center; gap: 4px; padding: 4px;
+      background: var(--glass-bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--glass-border); border-radius: 999px; box-shadow: var(--shadow-lg);
+    }
+    .view-switch-btn {
+      appearance: none; border: none; background: transparent; color: var(--text-secondary);
+      font-family: inherit; font-size: 12.5px; font-weight: 600; padding: 8px 16px;
+      border-radius: 999px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+      transition: all 220ms cubic-bezier(0.22, 1, 0.36, 1); white-space: nowrap;
+    }
+    .view-switch-btn:hover { color: var(--text-primary); }
+    .view-switch-btn.active {
+      background: var(--accent); color: #14181f; box-shadow: 0 4px 14px rgba(229, 184, 75, 0.35);
+    }
+
+    /* Top-Right Hub Toggle */
+    .hub-toggle-btn {
+      position: fixed; top: 16px; right: 16px; z-index: 25;
+      appearance: none;
+      background: var(--glass-bg); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border); border-radius: 999px; box-shadow: var(--shadow-lg);
+      color: var(--text-primary); font-family: inherit; font-size: 12.5px; font-weight: 600;
+      padding: 10px 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+      transition: all var(--transition);
+    }
+    .hub-toggle-btn:hover { border-color: var(--glass-border-strong); background: var(--glass-bg-hover); }
+
+    /* Unified Single-Canvas 3D World (MapLibre GL JS + Three.js CW Chu College CustomLayer) */
+    .map-stage {
+      position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 5;
+    }
+    #cuhk-3d-map { position: absolute; inset: 0; width: 100%; height: 100%; background: #d6e4f0; }
+    .map-stage:not(.hud-open) .maplibregl-ctrl-top-right { opacity: 0; pointer-events: none; transition: opacity 250ms ease; }
+    .map-stage.hud-open .maplibregl-ctrl-top-right { opacity: 1; pointer-events: auto; transition: opacity 250ms ease; }
+
+    .map-hud-top {
+      position: fixed; top: 68px; left: 50%; transform: translateX(-50%); z-index: 12;
+      width: min(860px, calc(100vw - 32px));
+      background: var(--glass-bg); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border); border-radius: 16px; box-shadow: var(--shadow-lg);
+      padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+      opacity: 0; pointer-events: none; transform: translate(-50%, -10px);
+      transition: opacity 280ms ease, transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .map-stage.hud-open .map-hud-top { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+
+    .map-hud-bottom {
+      position: fixed; bottom: 34px; left: 16px; right: 16px; z-index: 12;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      pointer-events: none; opacity: 0; transition: opacity 280ms ease;
+    }
+    .map-stage.hud-open .map-hud-bottom { opacity: 1; }
+    .map-legend-pill {
+      background: var(--glass-bg); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border); border-radius: 999px; padding: 7px 14px;
+      display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap;
+      font-size: 11px; color: var(--text-secondary); pointer-events: auto; box-shadow: var(--shadow-lg);
+    }
+
+    /* Subtle Dimming Backdrop Behind Centered Hub */
+    .hub-backdrop {
+      position: fixed; inset: 0; z-index: 28;
+      background: rgba(6, 10, 16, 0.36);
+      backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+      opacity: 1; transition: opacity 240ms ease;
+    }
+    .hub-backdrop.hidden { opacity: 0; pointer-events: none; }
+
+    /* Bigger Centered Floating Hub Panel (Food & Links) */
+    .hub-drawer {
+      position: fixed; top: 50%; left: 50%;
+      width: min(980px, calc(100vw - 44px));
+      height: min(82vh, 760px);
+      transform: translate(-50%, -50%) scale(1);
+      z-index: 30;
+      background: var(--glass-bg); backdrop-filter: blur(26px); -webkit-backdrop-filter: blur(26px);
+      border: 1px solid var(--glass-border); border-radius: 20px; box-shadow: 0 28px 70px rgba(0, 0, 0, 0.58);
+      display: flex; flex-direction: column; overflow: hidden;
+      transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+    }
+    .hub-drawer.collapsed { transform: translate(-50%, -48%) scale(0.95); opacity: 0; pointer-events: none; }
+
+    .hub-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 8px 10px; border-bottom: 1px solid var(--glass-border);
+      background: rgba(0, 0, 0, 0.28); flex-shrink: 0;
+    }
+    .hub-tabs {
+      flex: 1; display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; max-width: 340px;
+    }
+    .hub-tab {
+      appearance: none; border: none; background: transparent; color: var(--text-secondary);
+      font-family: inherit; font-size: 13px; font-weight: 500; padding: 10px 12px;
+      border-radius: 10px; cursor: pointer; transition: all var(--transition); white-space: nowrap;
+    }
+    .hub-tab:hover { color: var(--text-primary); background: rgba(255, 255, 255, 0.06); }
+    .hub-tab.active { background: rgba(255, 255, 255, 0.14); color: var(--text-primary); font-weight: 600; }
+
+    .hub-close-btn {
+      appearance: none; border: 1px solid var(--glass-border); background: rgba(255, 255, 255, 0.05);
+      color: var(--text-secondary); font-family: inherit; font-size: 12px; font-weight: 600;
+      padding: 8px 13px; border-radius: 10px; cursor: pointer; transition: all var(--transition);
+    }
+    .hub-close-btn:hover { color: var(--text-primary); border-color: var(--glass-border-strong); background: rgba(255, 255, 255, 0.12); }
+
+    .hub-body { flex: 1; overflow-y: auto; padding: 16px 18px; }
+    .hub-body::-webkit-scrollbar { width: 6px; }
+    .hub-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 999px; }
+
+    .tab-panel { display: none; flex-direction: column; gap: 12px; height: 100%; }
+    .tab-panel.active { display: flex; }
+    .stack-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 11px; }
+
+    .section-label {
+      font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.07em;
+      color: var(--text-muted); margin: 2px 2px; display: flex; align-items: center; justify-content: space-between;
+    }
+
+    /* CUHK Food Ordering Hub */
+    .food-hero {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 13px 16px; background: linear-gradient(135deg, rgba(229, 184, 75, 0.16), rgba(255, 255, 255, 0.03));
+      border: 1px solid rgba(229, 184, 75, 0.3); border-radius: var(--radius-md);
+    }
+    .food-hero-text strong { font-size: 15px; display: block; color: var(--text-primary); }
+    .food-hero-text span { font-size: 12px; color: var(--text-secondary); }
+    .dice-btn {
+      appearance: none; border: none; background: var(--accent); color: #14181f;
+      font-family: inherit; font-size: 12px; font-weight: 700; padding: 9px 15px;
+      border-radius: 999px; cursor: pointer; white-space: nowrap; transition: transform var(--transition), background var(--transition);
+    }
+    .dice-btn:hover { background: var(--accent-hover); transform: scale(1.03); }
+
+    .food-controls-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .food-search-wrap { position: relative; flex: 1; min-width: 240px; }
+    .food-search {
+      width: 100%; padding: 10px 12px 10px 36px; border-radius: var(--radius-md);
+      border: 1px solid var(--glass-border); background: rgba(255, 255, 255, 0.055);
+      color: var(--text-primary); font-family: inherit; font-size: 13px; outline: none;
+      transition: border-color var(--transition), background var(--transition);
+    }
+    .food-search:focus { border-color: var(--accent); background: rgba(255, 255, 255, 0.09); }
+    .food-search-icon {
+      position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+      font-size: 13px; opacity: 0.65; pointer-events: none;
+    }
+
+    .filter-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+    .chip-btn {
+      appearance: none; border: 1px solid var(--glass-border); background: rgba(255, 255, 255, 0.045);
+      color: var(--text-secondary); font-family: inherit; font-size: 11.5px; font-weight: 500;
+      padding: 6px 11px; border-radius: 999px; cursor: pointer; transition: all var(--transition);
+    }
+    .chip-btn:hover { color: var(--text-primary); border-color: var(--glass-border-strong); }
+    .chip-btn.active { background: var(--accent-soft); border-color: rgba(229, 184, 75, 0.55); color: var(--accent); font-weight: 600; }
+
+    .picker-result {
+      display: none; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 14px; border-radius: var(--radius-md);
+      background: rgba(74, 222, 128, 0.12); border: 1px solid rgba(74, 222, 128, 0.35);
+      font-size: 12.5px;
+    }
+    .picker-result.visible { display: flex; }
+    .picker-result a {
+      background: var(--green); color: #0f172a; font-weight: 700; font-size: 12px;
+      padding: 7px 12px; border-radius: 8px; text-decoration: none; white-space: nowrap;
+    }
+
+    .recent-strip {
+      display: none; align-items: center; gap: 6px; flex-wrap: wrap;
+      font-size: 11.5px; color: var(--text-muted);
+    }
+    .recent-strip.visible { display: flex; }
+    .recent-pill {
+      text-decoration: none; color: var(--text-primary); font-size: 11.5px; font-weight: 500;
+      padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.07);
+      border: 1px solid var(--glass-border); transition: border-color var(--transition);
+    }
+    .recent-pill:hover { border-color: var(--accent); color: var(--accent); }
+
+    .food-card {
+      background: rgba(255, 255, 255, 0.044); border: 1px solid var(--glass-border);
+      border-radius: var(--radius-md); padding: 13px; display: flex; flex-direction: column; gap: 7px;
+      transition: all var(--transition);
+    }
+    .food-card:hover { background: rgba(255, 255, 255, 0.08); border-color: var(--glass-border-strong); }
+    .food-card.picked { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(229, 184, 75, 0.28); background: rgba(229, 184, 75, 0.1); }
+    .food-card-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+    .food-name-wrap { display: flex; align-items: center; gap: 10px; }
+    .food-emoji { font-size: 22px; line-height: 1; }
+    .food-title { font-size: 14px; font-weight: 600; color: var(--text-primary); line-height: 1.2; }
+    .food-sub { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+    .food-top-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .fav-btn {
+      appearance: none; border: none; background: transparent; cursor: pointer;
+      font-size: 16px; line-height: 1; color: var(--text-muted); padding: 2px; transition: transform 150ms ease, color 150ms ease;
+    }
+    .fav-btn:hover { transform: scale(1.15); color: var(--accent); }
+    .fav-btn.starred { color: var(--accent); }
+
+    .status-badge { font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+    .status-open { background: var(--green-soft); color: var(--green); border: 1px solid rgba(74, 222, 128, 0.3); }
+    .status-closed { background: rgba(255, 255, 255, 0.06); color: var(--text-muted); border: 1px solid var(--glass-border); }
+
+    .food-meta-row { font-size: 12px; color: var(--text-secondary); line-height: 1.45; display: flex; flex-direction: column; gap: 2px; }
+    .food-countdown { font-size: 11.5px; color: var(--accent); font-weight: 500; }
+    .food-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+    .food-tag { font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); color: var(--text-secondary); }
+    .food-tag.accent-tag { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+    .food-actions { display: flex; gap: 7px; margin-top: auto; padding-top: 4px; }
+    .order-link-btn {
+      flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 8px 10px; border-radius: var(--radius-sm); background: var(--accent); color: #14181f;
+      font-size: 12px; font-weight: 600; text-decoration: none; transition: background var(--transition);
+    }
+    .order-link-btn:hover { background: var(--accent-hover); }
+    .walkin-pill {
+      flex: 1; display: inline-flex; align-items: center; justify-content: center;
+      padding: 7px 10px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border);
+      background: rgba(255, 255, 255, 0.04); color: var(--text-secondary); font-size: 11.5px; font-weight: 500;
+    }
+    .map-jump-btn {
+      appearance: none; border: 1px solid var(--glass-border); background: rgba(255, 255, 255, 0.05);
+      color: var(--text-primary); font-family: inherit; font-size: 11.5px; font-weight: 500;
+      padding: 7px 11px; border-radius: var(--radius-sm); cursor: pointer; white-space: nowrap;
+      transition: all var(--transition);
+    }
+    .map-jump-btn:hover { border-color: var(--accent); color: var(--accent); background: rgba(229, 184, 75, 0.1); }
+
+    .ueat-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 11px 14px; background: rgba(255, 255, 255, 0.035); border: 1px solid var(--glass-border);
+      border-radius: var(--radius-md); text-decoration: none; color: var(--text-primary); font-size: 12.5px;
+      transition: all var(--transition);
+    }
+    .ueat-banner:hover { border-color: var(--accent); background: rgba(229, 184, 75, 0.08); }
+    .ueat-banner span { color: var(--accent); font-weight: 600; }
+
+    /* 3D CUHK CAMPUS MAP TAB */
+    .map-top-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .map-search-box { position: relative; flex: 1; min-width: 240px; }
+    .map-search-results {
+      position: absolute; top: calc(100% + 5px); left: 0; right: 0; z-index: 50;
+      background: rgba(15, 20, 28, 0.97); border: 1px solid var(--glass-border-strong);
+      border-radius: var(--radius-md); box-shadow: var(--shadow-lg);
+      max-height: 240px; overflow-y: auto; display: none;
+    }
+    .map-search-results.open { display: block; }
+    .map-search-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 9px 12px; cursor: pointer; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 12.5px; transition: background 140ms ease;
+    }
+    .map-search-item:last-child { border-bottom: none; }
+    .map-search-item:hover { background: rgba(229, 184, 75, 0.14); }
+    .map-search-item small { color: var(--text-muted); font-size: 11px; }
+
+    .map-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .map-action-row { display: flex; gap: 6px; }
+    .map-mini-btn {
+      appearance: none; border: 1px solid var(--glass-border); background: rgba(255, 255, 255, 0.06);
+      color: var(--text-primary); font-family: inherit; font-size: 11.5px; font-weight: 600;
+      padding: 6px 11px; border-radius: 8px; cursor: pointer; transition: all var(--transition);
+    }
+    .map-mini-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .map-mini-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+    .maplibregl-ctrl-top-right { top: 158px !important; right: 16px !important; }
+    .legend-group { display: flex; gap: 12px; flex-wrap: wrap; }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+
+    /* Native WebGL map pins render directly inside MapLibre canvas for zero-lag panning */
+
+    .maplibregl-popup-content {
+      background: rgba(15, 20, 28, 0.96) !important; color: #f4f6f8 !important;
+      border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 12px !important;
+      padding: 11px 13px !important; box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55) !important;
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', sans-serif;
+      font-size: 12px; line-height: 1.45; min-width: 210px;
+    }
+    .maplibregl-popup-tip { border-top-color: rgba(15, 20, 28, 0.96) !important; border-bottom-color: rgba(15, 20, 28, 0.96) !important; }
+    .maplibregl-popup-close-button { color: #aeb9c8 !important; font-size: 16px; padding: 4px 8px; }
+    .popup-title { font-size: 13.5px; font-weight: 700; color: #f4f6f8; margin-bottom: 2px; padding-right: 14px; }
+    .popup-sub { font-size: 11px; color: #94a3b8; margin-bottom: 6px; }
+    .popup-code { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,0.12); color: #e2e8f0; margin-left: 4px; }
+    .popup-btn {
+      display: inline-block; margin-top: 7px; padding: 6px 11px; border-radius: 7px;
+      background: #e5b84b; color: #14181f !important; font-weight: 700; font-size: 11.5px; text-decoration: none;
+    }
+    .popup-btn:hover { background: #f3ca64; }
+
+    /* Shortcuts Grid (Exact 4 Links Only) */
+    .shortcuts-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; max-width: 720px; }
+    .shortcut-tile {
+      display: flex; flex-direction: column; gap: 7px; padding: 18px;
+      background: rgba(255, 255, 255, 0.05); border: 1px solid var(--glass-border);
+      border-radius: var(--radius-md); text-decoration: none; color: var(--text-primary); transition: all var(--transition);
+    }
+    .shortcut-tile:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(229, 184, 75, 0.5); transform: translateY(-2px); }
+    .shortcut-icon { font-size: 24px; line-height: 1; }
+    .shortcut-name { font-size: 14.5px; font-weight: 600; line-height: 1.25; }
+    .shortcut-meta { font-size: 12px; color: var(--text-muted); line-height: 1.35; }
+
+    .controls-hint {
+      position: fixed; bottom: 18px; left: 16px; z-index: 9; font-size: 11px; color: var(--text-secondary);
+      background: rgba(15, 20, 26, 0.6); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+      border: 1px solid var(--glass-border); border-radius: 999px; padding: 6px 12px; pointer-events: none;
+    }
+
+    @media (max-width: 820px) {
+      .controls-hint { display: none; }
+      .hub-drawer { width: calc(100vw - 24px); height: 84vh; }
+      .stack-list { grid-template-columns: 1fr; }
+      .shortcuts-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <!-- UNIFIED FULLSCREEN 3D WORLD (CW CHU COLLEGE + CUHK 3D CAMPUS MAP) -->
+  <div class="map-stage" id="map-stage">
+    <div id="cuhk-3d-map"></div>
+
+    <div class="map-hud-top">
+      <div class="map-top-row">
+        <div class="map-search-box">
+          <span class="food-search-icon">📍</span>
+          <input class="food-search" id="map-search" type="search" autocomplete="off" placeholder="Search 100 CUHK buildings, codes (LSK, YIA, BMS, ERB), canteens, libraries, MTR..." />
+          <div class="map-search-results" id="map-search-results"></div>
+        </div>
+        <div class="map-action-row">
+          <button class="map-mini-btn active" id="map-toggle-3d" title="Toggle 3D buildings tilt">🧊 3D</button>
+          <button class="map-mini-btn" id="map-focus-cwc" title="Zoom to CW Chu College on map">🎯 CWC</button>
+          <button class="map-mini-btn" id="map-reset-campus" title="Show entire CUHK campus">🌐 Campus</button>
+        </div>
+      </div>
+      <div class="map-toolbar">
+        <div class="filter-chips" id="map-filters">
+          <button class="chip-btn active" data-layer="all">All</button>
+          <button class="chip-btn" data-layer="food">🍜 Food (22)</button>
+          <button class="chip-btn" data-layer="colleges">🏛️ Colleges (9)</button>
+          <button class="chip-btn" data-layer="academic">🏫 Academic</button>
+          <button class="chip-btn" data-layer="lib">📚 Libraries & Sports</button>
+          <button class="chip-btn" data-layer="living">🏠 Hostels & Services</button>
+          <button class="chip-btn" data-layer="transit">🚌 Transit & Gates</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="map-hud-bottom">
+      <div class="map-legend-pill">
+        <span class="legend-item"><span class="legend-dot" style="background:#b91c1c;"></span>CW Chu</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#e5b84b;"></span>Online Order</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#2563eb;"></span>College</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#0d9488;"></span>Academic</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#d97706;"></span>Library/Sport</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#ec4899;"></span>Hostel/Service</span>
+        <span class="legend-item"><span class="legend-dot" style="background:#7c3aed;"></span>Transit</span>
+      </div>
+      <div class="map-legend-pill" id="map-count-label">98 CUHK locations · Click CW Chu 3D building to enter</div>
+    </div>
+  </div>
+
+  <!-- TOP-CENTER VIEW TOGGLE (CWC 3D ↔ CUHK MAP) -->
+  <div class="view-switcher" role="tablist" aria-label="Switch between CW Chu 3D model and CUHK 3D Map">
+    <button class="view-switch-btn active" id="btn-view-cwc" data-view="cwc">🏛️ CWC 3D</button>
+    <button class="view-switch-btn" id="btn-view-map" data-view="map">🗺️ CUHK Map</button>
+  </div>
+
+  <!-- TOP-RIGHT HUB TOGGLE (FOOD & LINKS) -->
+  <button class="hub-toggle-btn" id="toggle-drawer-btn" title="Open Food & Links Hub">☰ Hub</button>
+  <div class="hub-backdrop hidden" id="hub-backdrop"></div>
+
+  <aside class="hub-drawer collapsed" id="hub-drawer" aria-label="CW Chu College Hub">
+    <div class="hub-header">
+      <nav class="hub-tabs" role="tablist">
+        <button class="hub-tab active" data-tab="food" role="tab">🍜 Food</button>
+        <button class="hub-tab" data-tab="shortcuts" role="tab">🔗 Links</button>
+      </nav>
+      <button class="hub-close-btn" id="close-drawer-btn" title="Close Hub">✕ Close</button>
+    </div>
+
+    <div class="hub-body">
+      <!-- TAB 1: CUHK FOOD ORDERING & CANTEEN DIRECTORY -->
+      <section class="tab-panel active" id="panel-food">
+        <div class="food-hero">
+          <div class="food-hero-text">
+            <strong>CUHK Food & Quick Order</strong>
+            <span id="hk-clock">Checking Hong Kong time...</span>
+          </div>
+          <button class="dice-btn" id="random-food-btn">🎲 What to Eat?</button>
+        </div>
+
+        <div class="picker-result" id="picker-result">
+          <div id="picker-text"></div>
+          <a id="picker-link" href="#" target="_blank" rel="noopener noreferrer">Order ↗</a>
+        </div>
+
+        <div class="food-controls-bar">
+          <div class="food-search-wrap">
+            <span class="food-search-icon">🔍</span>
+            <input class="food-search" id="food-search" type="search" placeholder="Search canteen, college, café, halal, late night..." />
+          </div>
+          <div class="filter-chips" id="food-filters">
+            <button class="chip-btn active" data-filter="all">All</button>
+            <button class="chip-btn" data-filter="order">⚡ Online Order</button>
+            <button class="chip-btn" data-filter="open">● Open Now</button>
+            <button class="chip-btn" data-filter="meals">Meals</button>
+            <button class="chip-btn" data-filter="drinks">Café & Tea</button>
+            <button class="chip-btn" data-filter="late">Late Night</button>
+            <button class="chip-btn" data-filter="fav">★ Favorites</button>
+          </div>
+        </div>
+
+        <div class="recent-strip" id="recent-strip">
+          <span>Recent:</span>
+          <div id="recent-pills" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
+        </div>
+
+        <div id="food-list" class="stack-list"></div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;">
+          <a class="ueat-banner" href="https://linktr.ee/cucancam" target="_blank" rel="noopener noreferrer">
+            <div>CUHK Canteen Quick-Order Directory</div>
+            <span>cucancam ↗</span>
+          </a>
+          <a class="ueat-banner" href="https://www.fno.cuhk.edu.hk/en/staff/on-campus-catering-outlets/" target="_blank" rel="noopener noreferrer">
+            <div>CUHK Official Catering Directory</div>
+            <span>FNO CUHK ↗</span>
+          </a>
+        </div>
+      </section>
+
+      <!-- TAB 2: CURATED SHORTCUT LINKS (EXACT 4 LINKS) -->
+      <section class="tab-panel" id="panel-shortcuts">
+        <div class="section-label"><span>Quick Links</span><span id="shortcut-count">4 links</span></div>
+        <div class="shortcuts-grid" id="shortcuts-grid"></div>
+      </section>
+    </div>
+  </aside>
+
+  <div class="controls-hint" id="controls-hint">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
+
+  <script src="https://unpkg.com/maplibre-gl@4/dist/maplibre-gl.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three/examples/jsm/"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+
+    /* =========================================================================
+       CURATED CUHK CANTEENS, COLLEGES, TRANSIT, LINKS & COLLEGE INFO
+       ========================================================================= */
+    const COLLEGE_CONFIG = {
+      canteens: [
+        // --- Online-Orderable Canteens (Direct Order Links) ---
+        {
+          id: 'cwchu',
+          emoji: '🍱',
+          name: 'CW Chu College Canteen',
+          zhName: '敬文書院餐廳',
+          location: 'G/F, CW Chu College',
+          coords: [22.42562, 114.20624],
+          travel: '0 min walk · Downstairs',
+          hoursText: 'Mon–Sat 11:00–21:00 (Communal Dinner Tue–Thu 19:00–19:45)',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 11.0, close: 21.0 },
+          categories: ['meals', 'order'],
+          tags: ['Qmai Order', 'Meals', 'Area 39'],
+          orderUrl: 'https://inth5.qmai.com/mp-monorepo-inth5/web/index.html#/subpackages/tabbar-pages/index/index?store_id=221033'
+        },
+        {
+          id: 'wscan',
+          emoji: '🍛',
+          name: 'WS-Can',
+          zhName: '和聲書院飯堂 (和 can)',
+          location: 'LG2, Lee Woo Sing College',
+          coords: [22.4215, 114.2044],
+          travel: '~8 min / Bus 2',
+          hoursText: 'Mon–Fri 08:30–20:00 · Sat & PH 11:00–20:00',
+          schedule: { days: [1, 2, 3, 4, 5], open: 8.5, close: 20.0, satOpen: 11.0, satClose: 20.0 },
+          categories: ['meals', 'order'],
+          tags: ['Pin2Eat', 'Asia-Pacific', 'HK & Western'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=4898&table_name=1'
+        },
+        {
+          id: 'cafetolo',
+          emoji: '☕',
+          name: 'Cafe Tolo',
+          zhName: '和聲書院 Café Tolo',
+          location: 'G/F, Dorothy & Ti-Hua Koo Bldg, Lee Woo Sing College',
+          coords: [22.4217, 114.2046],
+          travel: '~8 min / Bus 2',
+          hoursText: 'Mon–Sat 11:00–20:00',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 11.0, close: 20.0 },
+          categories: ['drinks', 'meals', 'order'],
+          tags: ['Pin2Eat', 'Coffee', 'Sandwiches', 'Tolo View'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=4899&table_name=1'
+        },
+        {
+          id: 'thegreen',
+          emoji: '🍧',
+          name: 'The Green',
+          zhName: '和聲書院綠茵廊',
+          location: 'LG2, Lee Woo Sing College',
+          coords: [22.4213, 114.2042],
+          travel: '~8 min / Bus 2',
+          hoursText: 'Mon–Fri 17:30–01:00 (Late-night 糖水)',
+          schedule: { days: [1, 2, 3, 4, 5], open: 17.5, close: 25.0 },
+          categories: ['late', 'drinks', 'order'],
+          tags: ['Pin2Eat', 'Late Night', 'Tong-Shui', 'Snacks'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=5581&table_name=1'
+        },
+        {
+          id: 'uc',
+          emoji: '🍜',
+          name: 'United College Student Canteen',
+          zhName: '聯合書院學生膳堂 (UC Can)',
+          location: 'G/F, Cheung Chuk Shan Amenities Bldg',
+          coords: [22.4204, 114.2054],
+          travel: '~10 min / Bus 2',
+          hoursText: 'Mon–Fri 11:00–20:00 · Sat 11:00–17:00',
+          schedule: { days: [1, 2, 3, 4, 5], open: 11.0, close: 20.0, satOpen: 11.0, satClose: 17.0 },
+          categories: ['meals', 'order'],
+          tags: ['Pin2Eat', 'HK Style', 'Taiwanese', 'Japanese'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=5198&table_name=1'
+        },
+        {
+          id: 'anicegift',
+          emoji: '🧋',
+          name: '賞茶 A Nice Gift',
+          zhName: '崇基學生發展綜合大樓低座 (LG2 茶舍)',
+          location: 'LG2 Tea House, Chung Chi Student Dev Complex',
+          coords: [22.4152, 114.2089],
+          travel: '~12 min / Bus 1A or 2',
+          hoursText: 'Mon–Fri Daytime & Afternoon',
+          schedule: { days: [1, 2, 3, 4, 5], open: 11.0, close: 19.5 },
+          categories: ['drinks', 'order'],
+          tags: ['Pin2Eat', 'Bubble Tea', 'Taiwanese Drinks'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=5627'
+        },
+        {
+          id: 'mianshanfang',
+          emoji: '🍜',
+          name: 'Mian Shan Fang (麵膳坊)',
+          zhName: '麵膳坊 (范克廉樓低層地下)',
+          location: 'LG/F, Benjamin Franklin Centre, Central Campus',
+          coords: [22.41945, 114.20660],
+          travel: '~9 min / Bus 2',
+          hoursText: 'Mon–Sat 08:00–20:00',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 8.0, close: 20.0 },
+          categories: ['meals', 'order'],
+          tags: ['Order.Place', 'Noodles', 'BFC LG'],
+          orderUrl: 'https://food.order.place/order/store/451504002613248/mode/takeaway?onpremise=true&back=true'
+        },
+        {
+          id: 'iteeea',
+          emoji: '🍵',
+          name: 'i.teeea 仙葉 (CUHK)',
+          zhName: '仙葉茶飲店 (中大醫院)',
+          location: 'CUHK Medical Centre (Near University MTR)',
+          coords: [22.41195, 114.21210],
+          travel: '~15 min / Bus 1A or 2',
+          hoursText: 'Daily 11:30–18:00 (Grab & Go Pick-up)',
+          schedule: { days: [0, 1, 2, 3, 4, 5, 6], open: 11.5, close: 18.0 },
+          categories: ['drinks', 'order'],
+          tags: ['Eats365', 'Premium Tea', 'CUHKMC'],
+          orderUrl: 'https://app.eats365pos.com/hk/tc/iteeea_cuhk/menu'
+        },
+
+        // --- Full CUHK Campus Canteens & Cafés Directory ---
+        {
+          id: 'chungchi',
+          emoji: '🍲',
+          name: 'Chung Chi Tang Student Canteen',
+          zhName: '眾志堂學生膳堂 (CC Can)',
+          location: 'Chung Chi Tang, Chung Chi College',
+          coords: [22.4150, 114.2085],
+          travel: '~12 min / Bus 1A or 2',
+          hoursText: 'Mon–Sun 07:30–21:00',
+          schedule: { days: [0, 1, 2, 3, 4, 5, 6], open: 7.5, close: 21.0 },
+          categories: ['meals'],
+          tags: ['Chung Chi', 'HK Fast Food', 'Breakfast–Dinner']
+        },
+        {
+          id: 'newasia',
+          emoji: '🥢',
+          name: 'New Asia College Student Canteen',
+          zhName: '新亞書院學生餐廳 (NA Can · Bites Bro)',
+          location: 'G/F, Leung Hung Kee Bldg, New Asia College',
+          coords: [22.4209, 114.2089],
+          travel: '~11 min / Bus 2',
+          hoursText: 'Mon–Sat 08:00–21:00 · Sun 11:00–21:00',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 8.0, close: 21.0, sunOpen: 11.0, sunClose: 21.0 },
+          categories: ['meals', 'order'],
+          tags: ['Pin2Eat', 'New Asia', 'Local HK', 'Hotpot & Meals'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=5500&table_name=1'
+        },
+        {
+          id: 'shho',
+          emoji: '🥗',
+          name: 'Canteen of S.H. Ho College',
+          zhName: '善衡書院餐廳 (SHHO Can)',
+          location: '1/F, Chan Chun Ha Hall, S.H. Ho College',
+          coords: [22.4167, 114.2093],
+          travel: '~10 min / Bus 1A or 2',
+          hoursText: 'Mon–Sun 07:30–21:00 (Takeaway Tue–Thu 18:30–21:00)',
+          schedule: { days: [0, 1, 2, 3, 4, 5, 6], open: 7.5, close: 21.0 },
+          categories: ['meals', 'drinks'],
+          tags: ['S.H. Ho', 'With Café', 'Daily']
+        },
+        {
+          id: 'bfc-student',
+          emoji: '🍽️',
+          name: 'Benjamin Franklin Centre Student Canteen',
+          zhName: '范克廉樓學生膳堂 (BFC)',
+          location: 'G/F, Benjamin Franklin Centre, Central Campus',
+          coords: [22.4195, 114.2067],
+          travel: '~9 min / Bus 2',
+          hoursText: 'Mon–Fri 07:30–19:30 · Sun 11:00–15:00',
+          schedule: { days: [1, 2, 3, 4, 5], open: 7.5, close: 19.5, sunOpen: 11.0, sunClose: 15.0 },
+          categories: ['meals'],
+          tags: ['Central Campus', 'Local Fast Food']
+        },
+        {
+          id: 'bfc-coffee',
+          emoji: '🥐',
+          name: 'Benjamin Franklin Centre Coffee Corner',
+          zhName: '范克廉樓咖啡閣',
+          location: 'G/F, Benjamin Franklin Centre, Central Campus',
+          coords: [22.4193, 114.2069],
+          travel: '~9 min / Bus 2',
+          hoursText: 'Mon–Fri Daytime',
+          schedule: { days: [1, 2, 3, 4, 5], open: 8.0, close: 18.0 },
+          categories: ['drinks'],
+          tags: ['Central Campus', 'Coffee', 'Light Bites']
+        },
+        {
+          id: 'wuyeesun',
+          emoji: '🥘',
+          name: 'Wu Yee Sun College Student Canteen',
+          zhName: '伍宜孫書院學生飯堂 (WYS Can)',
+          location: 'LG/F, West Block, Wu Yee Sun College',
+          coords: [22.4209, 114.2036],
+          travel: '~12 min / Bus 3 or 4',
+          hoursText: 'Mon–Sat (Check campus notice)',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 11.0, close: 20.0 },
+          categories: ['meals'],
+          tags: ['Wu Yee Sun', 'Tolo Harbour View']
+        },
+        {
+          id: 'harmony',
+          emoji: '🥟',
+          name: 'The Harmony',
+          zhName: '和聲滬軒 (和聲中菜)',
+          location: 'LG2, Lee Woo Sing College',
+          coords: [22.4216, 114.2041],
+          travel: '~8 min / Bus 2',
+          hoursText: 'Mon–Sat 11:30–14:30',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 11.5, close: 14.5 },
+          categories: ['meals', 'order'],
+          tags: ['Pin2Eat', 'Shanghainese', 'Xiaolongbao', 'Sit-down'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=5075&table_name=1'
+        },
+        {
+          id: 'cafeshaw',
+          emoji: '🍝',
+          name: 'Café Shaw',
+          zhName: '逸夫書院餐廳 (Shaw Can)',
+          location: 'Shaw College',
+          coords: [22.4227, 114.2013],
+          travel: '~13 min / Bus 3 or 4',
+          hoursText: 'Mon–Sat Daytime & Dinner',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 8.0, close: 20.0 },
+          categories: ['meals', 'order'],
+          tags: ['Pin2Eat', 'Shaw College', 'International'],
+          orderUrl: 'https://meal.pin2eat.com/v2/package_store/pages/store/home?store_id=5505'
+        },
+        {
+          id: 'ebeneezers',
+          emoji: '🌯',
+          name: "Ebeneezer's Kebabs & Pizzeria",
+          zhName: '李慧珍樓清真餐廳 (Halal)',
+          location: 'Room G05, Li Wai Chun Building',
+          coords: [22.4155, 114.2080],
+          travel: '~12 min / Near MTR',
+          hoursText: 'Mon–Sat 10:00–20:00',
+          schedule: { days: [1, 2, 3, 4, 5, 6], open: 10.0, close: 20.0 },
+          categories: ['meals'],
+          tags: ['Halal', 'Kebabs', 'Pizza', 'Indian']
+        },
+        {
+          id: 'orchid',
+          emoji: '🍵',
+          name: 'Orchid Lodge',
+          zhName: '蘭苑',
+          location: 'Next to Ho Tim Building, Chung Chi College',
+          coords: [22.4158, 114.2082],
+          travel: '~12 min / Bus 1A or 2',
+          hoursText: 'Mon–Fri Daytime',
+          schedule: { days: [1, 2, 3, 4, 5], open: 11.0, close: 19.0 },
+          categories: ['meals'],
+          tags: ['Chung Chi', 'Casual Dining']
+        },
+        {
+          id: 'papercoffee',
+          emoji: '☕',
+          name: 'Paper & Coffee',
+          zhName: '龐萬倫學生中心咖啡室',
+          location: 'Pommerenke Student Centre',
+          coords: [22.4163, 114.2104],
+          travel: '~12 min / Near MTR',
+          hoursText: 'Mon–Fri Daytime',
+          schedule: { days: [1, 2, 3, 4, 5], open: 8.5, close: 18.0 },
+          categories: ['drinks'],
+          tags: ['Specialty Coffee', 'Study Spot']
+        },
+        {
+          id: 'inno330',
+          emoji: '🥪',
+          name: 'Inno330 Café',
+          zhName: 'InnoPort 咖啡室',
+          location: 'InnoPort (Near University MTR)',
+          coords: [22.4137, 114.2101],
+          travel: '~14 min / Bus 1A or 2',
+          hoursText: 'Mon–Fri 08:00–18:00 · Sat–Sun 08:00–17:00',
+          schedule: { days: [1, 2, 3, 4, 5], open: 8.0, close: 18.0, satOpen: 8.0, satClose: 17.0, sunOpen: 8.0, sunClose: 17.0 },
+          categories: ['drinks', 'meals'],
+          tags: ['Café', 'Social Enterprise', 'Near MTR']
+        },
+        {
+          id: 'morningside',
+          emoji: '🧁',
+          name: 'Morningside College Café',
+          zhName: '晨興書院咖啡閣',
+          location: 'G/F, Tower Block, Morningside College',
+          coords: [22.4160, 114.2098],
+          travel: '~10 min / Bus 1A or 2',
+          hoursText: 'Mon–Fri Daytime',
+          schedule: { days: [1, 2, 3, 4, 5], open: 8.5, close: 18.0 },
+          categories: ['drinks'],
+          tags: ['Morningside', 'Coffee', 'Pastries']
+        },
+        {
+          id: 'lsk-snack',
+          emoji: '🥟',
+          name: 'Lee Shau Kee Building Snack Bar',
+          zhName: '李兆基樓小食店',
+          location: 'Lee Shau Kee Building, Central Campus',
+          coords: [22.4198, 114.2049],
+          travel: '~10 min / Bus 2',
+          hoursText: 'Mon–Fri 08:00–16:00',
+          schedule: { days: [1, 2, 3, 4, 5], open: 8.0, close: 16.0 },
+          categories: ['meals', 'drinks'],
+          tags: ['Central Campus', 'Quick Snacks']
+        }
+      ],
+
+      colleges: [
+        { id: 'col-cwchu', code: 'CWC', name: 'C.W. Chu College', zhName: '敬文書院', coords: [22.42555, 114.20612], note: 'Area 39 · Campus Circuit North · Fully Residential', isCWC: true },
+        { id: 'col-lws', code: 'LWS', name: 'Lee Woo Sing College', zhName: '和聲書院', coords: [22.42246, 114.20441], note: 'WS-Can, Cafe Tolo, The Green, The Harmony' },
+        { id: 'col-wys', code: 'WYS', name: 'Wu Yee Sun College', zhName: '伍宜孫書院', coords: [22.42212, 114.20258], note: 'West Campus · Tolo Harbour Views' },
+        { id: 'col-uc', code: 'UC', name: 'United College', zhName: '聯合書院', coords: [22.42140, 114.20514], note: 'Upper Campus · Water Tower & UC Can' },
+        { id: 'col-na', code: 'NA', name: 'New Asia College', zhName: '新亞書院', coords: [22.42161, 114.20923], note: 'Pavilion of Harmony (合一亭) & NA Can' },
+        { id: 'col-shaw', code: 'SC', name: 'Shaw College', zhName: '逸夫書院', coords: [22.42304, 114.20144], note: 'Northwest Campus · Café Shaw' },
+        { id: 'col-shho', code: 'SHHO', name: 'S.H. Ho College', zhName: '善衡書院', coords: [22.41841, 114.20990], note: 'Fully Residential · Chan Chun Ha Hall' },
+        { id: 'col-mc', code: 'MC', name: 'Morningside College', zhName: '晨興書院', coords: [22.41903, 114.21043], note: 'Fully Residential · Maurice R. Greenberg Bldg' },
+        { id: 'col-cc', code: 'CC', name: 'Chung Chi College', zhName: '崇基學院', coords: [22.41499, 114.20929], note: 'Lower Campus · Lake Ad Excellentiam (未圓湖)' }
+      ],
+
+      academic: [
+        { id: 'ac-sc', code: 'SC', name: 'University Science Centre', zhName: '科學館', coords: [22.41946, 114.20793], note: 'Central Campus · H10' },
+        { id: 'ac-sce', code: 'SCE', name: 'Science Centre East Block', zhName: '科學館東座', coords: [22.41912, 114.20876], note: 'Central Campus · H10a' },
+        { id: 'ac-bms', code: 'BMS', name: 'Choh-Ming Li Basic Medical Sciences Bldg', zhName: '李卓敏基本醫學大樓', coords: [22.41945, 114.20876], note: 'Faculty of Medicine · H11' },
+        { id: 'ac-lsk', code: 'LSK', name: 'Lee Shau Kee Building', zhName: '李兆基樓', coords: [22.41956, 114.20393], note: 'Central Campus · H23a' },
+        { id: 'ac-lds', code: 'LDS', name: 'Li Dak Sum Building', zhName: '李達三樓', coords: [22.41938, 114.20379], note: 'Central Campus · H23' },
+        { id: 'ac-lsb', code: 'LSB', name: 'Lady Shaw Building', zhName: '邵逸夫夫人樓', coords: [22.41888, 114.20685], note: 'Central Campus · H24' },
+        { id: 'ac-shb', code: 'SHB', name: 'Ho Sin-Hang Engineering Building', zhName: '何善衡工程學大樓', coords: [22.41797, 114.20726], note: 'Faculty of Engineering · H25' },
+        { id: 'ac-erb', code: 'ERB', name: 'William M.W. Mong Engineering Building', zhName: '蒙民偉工程學大樓', coords: [22.41805, 114.20787], note: 'Faculty of Engineering · H32' },
+        { id: 'ac-mmw', code: 'MMW', name: 'Mong Man Wai Building', zhName: '蒙民偉樓', coords: [22.42005, 114.20920], note: 'Central Campus · H30' },
+        { id: 'ac-lhc', code: 'LHC', name: 'Y.C. Liang Hall', zhName: '潤昌堂', coords: [22.42005, 114.20652], note: 'Central Campus · H8' },
+        { id: 'ac-khb', code: 'KHB', name: 'Fung King Hey Building', zhName: '馮景禧樓', coords: [22.41952, 114.20322], note: 'Faculty of Arts · H27' },
+        { id: 'ac-kkb', code: 'KKB', name: 'Leung Kau Kui Building', zhName: '梁銶琚樓', coords: [22.42001, 114.20278], note: 'Faculty of Arts · H28' },
+        { id: 'ac-hca', code: 'HCA', name: "Pi Ch'iu Building", zhName: '碧秋樓', coords: [22.41971, 114.20640], note: 'ITSC & Central Campus · H7' },
+        { id: 'ac-ics', code: 'ICS', name: 'Institute of Chinese Studies', zhName: '中國文化研究所', coords: [22.41919, 114.20578], note: 'Central Campus · H4' },
+        { id: 'ac-tkp', code: 'H3a', name: 'Tin Ka Ping Building', zhName: '田家炳樓', coords: [22.41948, 114.20455], note: 'Central Campus · Law Library' },
+        { id: 'ac-rrssb', code: 'H34', name: 'Run Run Shaw Science Building', zhName: '逸夫科學大樓', coords: [22.41889, 114.20800], note: 'Central Campus · Science' },
+        { id: 'ac-ab1', code: 'H33', name: 'Academic Building No. 1', zhName: '教研樓一座', coords: [22.41739, 114.20731], note: 'Central Campus' },
+        { id: 'ac-ab2', code: 'E2', name: 'Academic Building No. 2', zhName: '教研樓二座', coords: [22.42278, 114.21365], note: 'Eastern Campus' },
+        { id: 'ac-uab', code: 'H2', name: 'University Administration Building', zhName: '大學行政樓', coords: [22.41900, 114.20524], note: 'Central Campus · Cho Yiu Hall' },
+        { id: 'ac-yia', code: 'YIA', name: 'Yasumoto International Academic Park', zhName: '康本國際學術園', coords: [22.41635, 114.21097], note: 'Major Lecture Theatres · Near MTR' },
+        { id: 'ac-wmy', code: 'WMY', name: 'Wu Ho Man Yuen Building', zhName: '伍何曼原樓', coords: [22.41670, 114.21161], note: 'Chung Chi · C39b' },
+        { id: 'ac-ait', code: 'AIT', name: 'An Integrated Teaching Building', zhName: '綜合教學大樓', coords: [22.41636, 114.21175], note: 'School of Architecture · C39c' },
+        { id: 'ac-cyt', code: 'CYT', name: 'Cheng Yu Tung Building', zhName: '鄭裕彤樓', coords: [22.41226, 114.21063], note: 'CUHK Business School · Near MTR' },
+        { id: 'ac-elb', code: 'ELB', name: 'Esther Lee Building', zhName: '利黃瑤璧樓', coords: [22.41398, 114.20844], note: 'Chung Chi · Lee Hysan Concert Hall' },
+        { id: 'ac-hys', code: 'HYS', name: 'Hui Yeung Shing Building', zhName: '許讓成樓', coords: [22.41468, 114.20770], note: 'Chung Chi · C3a' },
+        { id: 'ac-fyb', code: 'FYB', name: 'Wong Foo Yuan Building', zhName: '王福元樓', coords: [22.41500, 114.20755], note: 'Chung Chi · C3b' },
+        { id: 'ac-ckb', code: 'CKB', name: 'Chen Kou Bun Building', zhName: '陳國本樓', coords: [22.41535, 114.20740], note: 'Chung Chi · C3c' },
+        { id: 'ac-sb', code: 'SB', name: 'Sino Building', zhName: '信和樓', coords: [22.41559, 114.20721], note: 'Chung Chi · Li Koon Chun Hall' },
+        { id: 'ac-htb', code: 'HTB', name: 'Ho Tim Building', zhName: '何添樓', coords: [22.41529, 114.20778], note: 'Faculty of Education · C8' },
+        { id: 'ac-cct', code: 'CCT', name: 'Theology Building', zhName: '神學樓', coords: [22.41735, 114.20632], note: 'Chung Chi · C5' },
+        { id: 'ac-naa', code: 'NAA', name: 'Cheng Ming Building', zhName: '誠明館', coords: [22.42127, 114.20799], note: 'New Asia College · N1' },
+        { id: 'ac-nah', code: 'NAH', name: 'Humanities Building', zhName: '人文館', coords: [22.42165, 114.20811], note: 'New Asia College · N2' },
+        { id: 'ac-uca', code: 'UCA', name: 'Tsang Shiu Tim Building', zhName: '曾肇添樓', coords: [22.42050, 114.20459], note: 'United College · U1' },
+        { id: 'ac-ucc', code: 'UCC', name: 'T.C. Cheng Building', zhName: '鄭棟材樓', coords: [22.42122, 114.20457], note: 'United College · U3' },
+        { id: 'ac-wls', code: 'WLS', name: 'Wen Lan Tang', zhName: '文瀾堂', coords: [22.42317, 114.20177], note: 'Shaw College · S3' },
+        { id: 'ac-swclt', code: 'SWC LT', name: 'Shaw College Lecture Theatre', zhName: '逸夫書院大講堂', coords: [22.42234, 114.20163], note: 'Shaw College · S5' },
+        { id: 'ac-a8', code: 'A8', name: 'Lo Kwee-Seong Integrated Biomedical Bldg', zhName: '羅桂祥綜合生物醫學大樓', coords: [22.42746, 114.20407], note: 'Area 39 · Near CW Chu College' },
+        { id: 'ac-fyt', code: 'H40a', name: 'Fok Ying Tung Remote Sensing Science Bldg', zhName: '霍英東遙感科學館', coords: [22.42131, 114.20694], note: 'Central Campus' }
+      ],
+
+      lib: [
+        { id: 'lib-ul', code: 'UL', name: 'University Library', zhName: '大學圖書館', coords: [22.41950, 114.20491], note: 'Main Library · Central Campus' },
+        { id: 'lib-cc', code: 'CC Lib', name: 'Elisabeth Luce Moore Library', zhName: '崇基學院牟路思怡圖書館', coords: [22.41654, 114.20866], note: 'Chung Chi College · C11' },
+        { id: 'lib-na', code: 'CML', name: "Ch'ien Mu Library", zhName: '新亞書院錢穆圖書館', coords: [22.42143, 114.20853], note: 'New Asia College · N3' },
+        { id: 'lib-uc', code: 'UC Lib', name: 'Wu Chung Multimedia Library', zhName: '聯合書院胡忠多媒體圖書館', coords: [22.42090, 114.20480], note: 'United College · U2' },
+        { id: 'lib-arch', code: 'Arch Lib', name: 'Architecture Library', zhName: '建築學圖書館', coords: [22.41625, 114.21163], note: '3/F–4/F, AIT Building' },
+        { id: 'lib-art', code: 'H4', name: 'Art Museum', zhName: '文物館', coords: [22.41931, 114.20580], note: 'Central Campus · Chinese Art & Culture' },
+        { id: 'lib-srrsh', code: 'RRS', name: 'Sir Run Run Shaw Hall', zhName: '邵逸夫堂', coords: [22.42013, 114.20711], note: 'Main Campus Auditorium · H9' },
+        { id: 'lib-chapel', code: 'CCCC', name: 'Chung Chi College Chapel', zhName: '崇基禮拜堂', coords: [22.41598, 114.20693], note: 'Chung Chi College · C4' },
+        { id: 'sp-ug', code: 'UG', name: 'University Gymnasium', zhName: '中大體育館', coords: [22.41853, 114.21105], note: 'Next to Haddon-Cave Sports Field' },
+        { id: 'sp-ksb', code: 'KSB', name: 'Kwok Sports Building', zhName: '汾陽體育館', coords: [22.41852, 114.21070], note: 'Central Campus · H22' },
+        { id: 'sp-pool', code: 'SP', name: 'CUHK Swimming Pool', zhName: '大學游泳池', coords: [22.41800, 114.20540], note: 'Next to Benjamin Franklin Centre' },
+        { id: 'sp-hcf', code: 'HCF', name: 'Sir Philip Haddon-Cave Sports Field', zhName: '夏鼎基運動場', coords: [22.41879, 114.21193], note: 'Track & Field · Central Campus' },
+        { id: 'sp-ln', code: 'LN', name: 'Lingnan Stadium', zhName: '嶺南運動場', coords: [22.41489, 114.20871], note: 'Chung Chi College · Opposite MTR' },
+        { id: 'sp-wsc', code: 'E4', name: 'Water Sports Centre', zhName: '水上活動中心', coords: [22.41851, 114.21434], note: 'Eastern Campus · Tolo Harbour' }
+      ],
+
+      living: [
+        { id: 'lv-uhs', code: 'H16', name: 'University Health Centre (UHS)', zhName: '大學保健醫療中心', coords: [22.41931, 114.21014], note: 'Medical & Dental Clinic · Clinic Rd' },
+        { id: 'lv-pns', code: 'H29', name: 'ParknShop & John Fulton Centre', zhName: '百佳超級市場 / 富爾敦樓', coords: [22.41823, 114.20454], note: 'Supermarket, Hang Seng Bank, Mail Room, Salon' },
+        { id: 'lv-psc', code: 'C38', name: 'Pommerenke Student Centre', zhName: '龐萬倫學生中心', coords: [22.41717, 114.20880], note: 'Bank of East Asia, Study Area, Paper & Coffee' },
+        { id: 'lv-pgh1', code: 'PGH1', name: 'Jockey Club Postgraduate Hall', zhName: '賽馬會研究生宿舍', coords: [22.42032, 114.21198], note: 'Postgraduate Hall No. 1' },
+        { id: 'lv-pgh4', code: 'PGH4', name: 'Postgraduate Hall No. 4', zhName: '研究生宿舍四座', coords: [22.42380, 114.20492], note: 'Residential Area · Near CW Chu' },
+        { id: 'lv-pgh5', code: 'PGH5', name: 'Postgraduate Hall No. 5', zhName: '研究生宿舍五座', coords: [22.42429, 114.20503], note: 'Residential Area · Near CW Chu' },
+        { id: 'lv-pgh6', code: 'PGH6', name: 'Postgraduate Hall No. 6', zhName: '研究生宿舍六座', coords: [22.42444, 114.20471], note: 'Residential Area · Near CW Chu' },
+        { id: 'lv-ih1', code: 'IH1', name: 'International House 1 & 2', zhName: '國際生舍堂一、二座', coords: [22.42341, 114.20440], note: 'Residential Area' },
+        { id: 'lv-ih3', code: 'IH3', name: 'International House 3', zhName: '國際生舍堂三座', coords: [22.41998, 114.21011], note: 'Central Campus' },
+        { id: 'lv-sec', code: 'H26', name: 'Security & Transport Building', zhName: '保安交通中心', coords: [22.41852, 114.20391], note: '24-Hour Campus Security Office' },
+        { id: 'lv-hyatt', code: 'E9', name: 'Hyatt Regency Hong Kong, Shatin', zhName: '香港凱悅酒店—沙田', coords: [22.41179, 114.21116], note: 'Beside University MTR Station' }
+      ],
+
+      transit: [
+        { id: 'tr-mtr', code: 'MTR', name: 'University MTR Station (大學站)', zhName: '港鐵大學站西面出口', coords: [22.41342, 114.21020], note: 'East Rail Line · Main Campus Shuttle Piazza' },
+        { id: 'tr-bus', code: 'BUS', name: 'University Station Bus Terminus', zhName: '大學鐵路站巴士總站', coords: [22.41292, 114.21081], note: 'KMB & Minibus Terminus' },
+        { id: 'tr-cwc-bus', code: 'A39', name: 'CW Chu College Bus Stop', zhName: '敬文書院巴士站 (Area 39)', coords: [22.42572, 114.20642], note: 'Campus Circuit North · Bus 2, 3, 4, N, H' },
+        { id: 'tr-main-gate', code: 'GATE', name: 'CUHK Main Entrance', zhName: '大學正門 (四條柱)', coords: [22.41803, 114.20292], note: 'Tai Po Road Main Campus Gate' },
+        { id: 'tr-cc-gate', code: 'GATE', name: 'Chung Chi College Entrance', zhName: '崇基學院正門', coords: [22.41305, 114.20863], note: 'Lower Campus Entrance' },
+        { id: 'tr-east-gate', code: 'GATE', name: 'East Gate Entrance', zhName: '校園東面入口', coords: [22.42221, 114.21394], note: 'Science Park / Tolo Highway Access' }
+      ],
+
+      shortcuts: [
+        { icon: '🗺️', title: 'CUHK Campus Map', meta: 'Official CUHK map', url: 'https://www.cuhk.edu.hk/english/campus/cuhk-campus-map.html' },
+        { icon: '🌿', title: 'Walk for Green', meta: 'My walking record', url: 'https://srsdo.cuhk.edu.hk/en-gb/walk-for-green/my-walking-record/' },
+        { icon: '🔑', title: 'CU Link Pin', meta: 'cuhk.edu.hk/culink/pin', url: 'https://cuhk.edu.hk/culink/pin' },
+        { icon: '🚌', title: 'CUHK Bus', meta: 'Live campus shuttle ETA', url: 'https://cuhkbus.vercel.app/' }
+      ]
+    };
+
+    /* =========================================================================
+       THREE.JS ARCHITECTURAL SCENE (RENDERED NATIVELY INSIDE MAPLIBRE 3D WORLD)
+       ========================================================================= */
+    const scene = new THREE.Scene();
+
+    // Crisp architectural daylight rig matching the daytime OpenFreeMap 3D campus
+    const hemiLight = new THREE.HemisphereLight(0xf2f7ff, 0x768570, 1.25);
+    scene.add(hemiLight);
+
+    const sunLight = new THREE.DirectionalLight(0xfffaf0, 2.15);
+    sunLight.position.set(28, 52, 34);
+    scene.add(sunLight);
+
+    const fillLight = new THREE.DirectionalLight(0xb8d4f5, 0.72);
+    fillLight.position.set(-32, 22, -20);
+    scene.add(fillLight);
+
+    /* =========================================================================
+       PROCEDURAL ARCHITECTURAL TEXTURES
+       ========================================================================= */
+    function makeHostelWindowTextures() {
+      const c = document.createElement('canvas');
+      const e = document.createElement('canvas');
+      c.width = e.width = 1024; c.height = e.height = 128;
+      const ctx = c.getContext('2d');
+      const ectx = e.getContext('2d');
+      ctx.fillStyle = '#2b323b'; ctx.fillRect(0, 0, 1024, 128);
+      ectx.fillStyle = '#000000'; ectx.fillRect(0, 0, 1024, 128);
+
+      const litPattern = [0.95, 0.10, 0.84, 0.04, 0.72, 0.92, 0.08, 0.60];
+      const pw = 128;
+      for (let i = 0; i < 8; i++) {
+        const x = i * pw;
+        const lit = litPattern[i];
+
+        const grad = ctx.createLinearGradient(x, 0, x, 128);
+        grad.addColorStop(0, '#5a7086');
+        grad.addColorStop(0.5, '#3d4f62');
+        grad.addColorStop(1, '#293542');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x + 5, 8, pw - 10, 112);
+
+        const cw = (i % 3 === 0) ? pw * 0.44 : (i % 3 === 1 ? pw * 0.30 : pw * 0.38);
+        ctx.fillStyle = 'rgba(232, 238, 245, 0.52)';
+        ctx.fillRect(x + 7, 12, cw, 104);
+        ctx.fillStyle = 'rgba(215, 224, 234, 0.22)';
+        ctx.fillRect(x + pw - 24, 12, 17, 104);
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.beginPath();
+        ctx.moveTo(x + 12, 10); ctx.lineTo(x + 48, 10);
+        ctx.lineTo(x + 22, 118); ctx.lineTo(x + 8, 118);
+        ctx.closePath(); ctx.fill();
+
+        if (lit > 0.15) {
+          const eGrad = ectx.createLinearGradient(x, 12, x, 118);
+          const a1 = Math.min(1, lit * 0.95);
+          const a2 = Math.min(1, lit * 0.62);
+          eGrad.addColorStop(0, `rgba(255, 224, 165, ${a1})`);
+          eGrad.addColorStop(0.65, `rgba(248, 196, 118, ${a2})`);
+          eGrad.addColorStop(1, `rgba(210, 148, 76, ${a2 * 0.7})`);
+          ectx.fillStyle = eGrad;
+          ectx.fillRect(x + 7, 12, pw - 14, 104);
+          ectx.fillStyle = 'rgba(20, 15, 10, 0.28)';
+          ectx.fillRect(x + 7, 12, cw, 104);
+        }
+
+        ctx.strokeStyle = '#1f252d'; ctx.lineWidth = 6;
+        ctx.strokeRect(x + 3, 6, pw - 6, 116);
+        ectx.strokeStyle = '#000000'; ectx.lineWidth = 7;
+        ectx.strokeRect(x + 3, 6, pw - 6, 116);
+
+        ctx.lineWidth = 3.5; ectx.lineWidth = 4;
+        ctx.beginPath(); ctx.moveTo(x + pw * 0.5, 6); ctx.lineTo(x + pw * 0.5, 122); ctx.stroke();
+        ectx.beginPath(); ectx.moveTo(x + pw * 0.5, 6); ectx.lineTo(x + pw * 0.5, 122); ectx.stroke();
+        ctx.beginPath(); ctx.moveTo(x + 6, 36); ctx.lineTo(x + pw - 6, 36); ctx.stroke();
+        ectx.beginPath(); ectx.moveTo(x + 6, 36); ectx.lineTo(x + pw - 6, 36); ectx.stroke();
+      }
+
+      const map = new THREE.CanvasTexture(c);
+      map.wrapS = map.wrapT = THREE.RepeatWrapping;
+      map.colorSpace = THREE.SRGBColorSpace;
+      const emissiveMap = new THREE.CanvasTexture(e);
+      emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
+      emissiveMap.colorSpace = THREE.SRGBColorSpace;
+      return { map, emissiveMap };
+    }
+    const hostelWinTex = makeHostelWindowTextures();
+
+    function makeTimberLouverTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#3a342e';
+      ctx.fillRect(0, 0, 512, 256);
+      for (let x = 0; x < 512; x += 8) {
+        ctx.fillStyle = (x % 16 === 0) ? '#c9a97e' : '#bc9b6e';
+        ctx.fillRect(x + 1, 0, 5, 256);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(3, 1);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function makeLimestoneTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#d4c9b8';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.strokeStyle = 'rgba(130, 120, 105, 0.35)';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < 256; y += 64) {
+        for (let x = 0; x < 256; x += 64) {
+          ctx.fillStyle = ((x + y) % 128 === 0) ? '#d6cbb9' : '#cfc3b0';
+          ctx.fillRect(x + 1, y + 1, 62, 62);
+          ctx.strokeRect(x, y, 64, 64);
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(6, 2);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function makePaverTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#a0a6ac';
+      ctx.fillRect(0, 0, 256, 256);
+      ctx.strokeStyle = '#838991';
+      ctx.lineWidth = 1.5;
+      for (let y = 0; y < 256; y += 16) {
+        const off = (y / 16) % 2 === 0 ? 0 : 16;
+        for (let x = -16; x < 272; x += 32) {
+          ctx.fillStyle = ((x + y) % 64 === 0) ? '#999fa6' : '#a7adb3';
+          ctx.fillRect(x + off + 1, y + 1, 30, 14);
+          ctx.strokeRect(x + off, y, 32, 16);
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(12, 11);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function makeRoadTexture() {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#4c5157';
+      ctx.fillRect(0, 0, 1024, 256);
+      for (let i = 0; i < 2400; i++) {
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(Math.random() * 1024, Math.random() * 256, 2, 2);
+      }
+      ctx.fillStyle = '#e5e7eb';
+      for (let x = 20; x < 1024; x += 72) ctx.fillRect(x, 124, 38, 6);
+      ctx.fillStyle = '#e8b931';
+      for (let y = 26; y < 230; y += 26) ctx.fillRect(500, y, 64, 14);
+      ctx.save();
+      ctx.fillStyle = 'rgba(240, 244, 248, 0.9)';
+      ctx.font = 'bold 16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('LOOK RIGHT', 532, 22);
+      ctx.font = 'bold 34px sans-serif';
+      ctx.fillText('BUS STOP', 745, 86);
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('巴士站', 745, 118);
+      ctx.restore();
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function makeSignTexture(text, bg = '#f3f5f7', fg = '#525b66') {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 96;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 1024, 96);
+      ctx.fillStyle = fg;
+      ctx.font = '600 32px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, 512, 50);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function makeEmblemPillarTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 384;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#d6cbb9';
+      ctx.fillRect(0, 0, 256, 384);
+      ctx.fillStyle = '#4a433b';
+      ctx.font = '700 30px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('CW CHU', 128, 66);
+      ctx.fillText('COLLEGE', 128, 106);
+      ctx.fillStyle = '#992229';
+      ctx.beginPath();
+      ctx.moveTo(76, 138);
+      ctx.lineTo(180, 138);
+      ctx.lineTo(180, 232);
+      ctx.quadraticCurveTo(128, 286, 76, 232);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#f3efe6';
+      ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.fillStyle = '#f3efe6';
+      ctx.font = '700 42px Georgia, serif';
+      ctx.fillText('敬', 128, 212);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const MAT = {
+      whiteConcrete: new THREE.MeshStandardMaterial({ color: 0xf4f6f8, roughness: 0.7, metalness: 0.04 }),
+      slateFacade:   new THREE.MeshStandardMaterial({ color: 0x4b5461, roughness: 0.72, metalness: 0.1 }),
+      darkSteel:     new THREE.MeshStandardMaterial({ color: 0x2c323a, roughness: 0.55, metalness: 0.3 }),
+      louverDark:    new THREE.MeshStandardMaterial({ color: 0x363d47, roughness: 0.6, metalness: 0.22 }),
+      limestone:     new THREE.MeshStandardMaterial({ map: makeLimestoneTexture(), roughness: 0.82 }),
+      timberLouver:  new THREE.MeshStandardMaterial({ map: makeTimberLouverTexture(), roughness: 0.76 }),
+      roofDeck:      new THREE.MeshStandardMaterial({ color: 0xd9dde2, roughness: 0.86 }),
+      woodDeck:      new THREE.MeshStandardMaterial({ color: 0xa48058, roughness: 0.8 }),
+      redBrick:      new THREE.MeshStandardMaterial({ color: 0xb16d5d, roughness: 0.88 }),
+      piazzaPaver:   new THREE.MeshStandardMaterial({ map: makePaverTexture(), roughness: 0.86 }),
+      stoneWall:     new THREE.MeshStandardMaterial({ color: 0x6b6f72, roughness: 0.92 }),
+      grass:         new THREE.MeshStandardMaterial({ color: 0x4c7c44, roughness: 0.94 }),
+      umbrellaYellow:new THREE.MeshStandardMaterial({ color: 0xf2ca3c, roughness: 0.52 }),
+      solarPanel:    new THREE.MeshStandardMaterial({ color: 0x1b2d47, roughness: 0.25, metalness: 0.6 }),
+      lampGlow:      new THREE.MeshStandardMaterial({ color: 0xfff0c2, emissive: new THREE.Color(0xffd27d), emissiveIntensity: 0.2 }),
+      hostelWindow:  new THREE.MeshStandardMaterial({
+        map: hostelWinTex.map, emissiveMap: hostelWinTex.emissiveMap,
+        roughness: 0.18, metalness: 0.3,
+        emissive: new THREE.Color(0xffd896), emissiveIntensity: 0.05
+      }),
+      glassClear:    new THREE.MeshPhysicalMaterial({ color: 0x82a7c2, roughness: 0.1, metalness: 0.12, transparent: true, opacity: 0.42 }),
+      glassAtrium:   (() => {
+        const c = document.createElement('canvas'), e = document.createElement('canvas');
+        c.width = e.width = 256; c.height = e.height = 512;
+        const ctx = c.getContext('2d'), ectx = e.getContext('2d');
+        ctx.fillStyle = '#2d4152'; ctx.fillRect(0, 0, 256, 512);
+        ectx.fillStyle = '#000000'; ectx.fillRect(0, 0, 256, 512);
+        for (let f = 0; f < 4; f++) {
+          const y = f * 128;
+          const g = ctx.createLinearGradient(0, y, 0, y + 128);
+          g.addColorStop(0, '#4c677d'); g.addColorStop(0.6, '#2d3f4f'); g.addColorStop(1, '#1d2934');
+          ctx.fillStyle = g; ctx.fillRect(6, y + 8, 244, 112);
+          const eg = ectx.createLinearGradient(0, y + 8, 0, y + 120);
+          eg.addColorStop(0, 'rgba(255, 224, 168, 0.85)');
+          eg.addColorStop(0.28, 'rgba(235, 185, 112, 0.42)');
+          eg.addColorStop(1, 'rgba(95, 70, 42, 0.16)');
+          ectx.fillStyle = eg; ectx.fillRect(10, y + 10, 236, 108);
+          // Ceiling downlight glow strips
+          ectx.fillStyle = 'rgba(255, 242, 210, 0.95)';
+          ectx.fillRect(28, y + 16, 72, 10); ectx.fillRect(156, y + 16, 72, 10);
+          ctx.fillStyle = '#1d232b'; ctx.fillRect(0, y, 256, 10); ctx.fillRect(124, y, 8, 128);
+          ectx.fillStyle = '#000000'; ectx.fillRect(0, y, 256, 10); ectx.fillRect(124, y, 8, 128);
+        }
+        const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
+        const em = new THREE.CanvasTexture(e); em.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.MeshPhysicalMaterial({
+          map, emissiveMap: em, color: 0x9bb7cc, roughness: 0.12, metalness: 0.25,
+          transparent: true, opacity: 0.86, emissive: new THREE.Color(0xffd28a), emissiveIntensity: 0.12
+        });
+      })(),
+      glassDining:   (() => {
+        const c = document.createElement('canvas'), e = document.createElement('canvas');
+        c.width = e.width = 512; c.height = e.height = 128;
+        const ctx = c.getContext('2d'), ectx = e.getContext('2d');
+        const g = ctx.createLinearGradient(0, 0, 0, 128);
+        g.addColorStop(0, '#364a5b'); g.addColorStop(0.65, '#22313e'); g.addColorStop(1, '#16202a');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 128);
+        const eg = ectx.createLinearGradient(0, 0, 0, 128);
+        eg.addColorStop(0, 'rgba(255, 224, 162, 0.88)');
+        eg.addColorStop(0.35, 'rgba(224, 174, 104, 0.44)');
+        eg.addColorStop(1, 'rgba(90, 68, 42, 0.18)');
+        ectx.fillStyle = eg; ectx.fillRect(0, 0, 512, 128);
+        for (let x = 0; x < 512; x += 64) {
+          ectx.fillStyle = 'rgba(255, 240, 200, 0.92)'; ectx.fillRect(x + 14, 12, 36, 9);
+          ctx.fillStyle = '#1b2028'; ctx.fillRect(x, 0, 5, 128);
+          ectx.fillStyle = '#000000'; ectx.fillRect(x, 0, 5, 128);
+        }
+        const map = new THREE.CanvasTexture(c); map.wrapS = THREE.RepeatWrapping; map.repeat.set(2, 1); map.colorSpace = THREE.SRGBColorSpace;
+        const em = new THREE.CanvasTexture(e); em.wrapS = THREE.RepeatWrapping; em.repeat.set(2, 1); em.colorSpace = THREE.SRGBColorSpace;
+        return new THREE.MeshPhysicalMaterial({
+          map, emissiveMap: em, color: 0x8ea9bd, roughness: 0.14, metalness: 0.24,
+          transparent: true, opacity: 0.88, emissive: new THREE.Color(0xffcf82), emissiveIntensity: 0.14
+        });
+      })()
+    };
+
+    const collegeGroup = new THREE.Group();
+    scene.add(collegeGroup);
+
+    function addBox(parent, w, h, d, x, y, z, mat, cast = true, receive = true) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.position.set(x, y, z); m.castShadow = cast; m.receiveShadow = receive;
+      parent.add(m); return m;
+    }
+
+    // Zero-Z-Fighting Hostel Block Builder (non-overlapping slabs, ribs, louvers & recessed core)
+    function buildHostelBlock(parent, {
+      width, height, depth, baseY,
+      floors = 4, splitAfterFloor = 2,
+      verticalRibsTop = [], verticalRibsBottom = [],
+      frontFace = '+z', signText = '', roofDeck = false,
+      openLeftEnd = false, openRightEnd = false
+    }) {
+      const floorH = height / floors;
+      const frameBotH = 0.65;
+      const frameTopH = 0.82;
+      const sideT = 0.65;
+      const faceSign = frontFace === '+z' ? 1 : -1;
+      const innerBodyH = height - frameBotH - frameTopH;
+      const innerBodyMidY = baseY + frameBotH + innerBodyH / 2;
+
+      // Core slate blue-grey structural mass (strictly recessed inside white frame -> zero Z-fighting)
+      addBox(parent, width - 0.16, innerBodyH - 0.04, depth - 0.72, 0, innerBodyMidY, 0, MAT.slateFacade);
+
+      // Crisp white bottom & top horizontal frame slabs
+      addBox(parent, width, frameBotH, depth, 0, baseY + frameBotH / 2, 0, MAT.whiteConcrete);
+      addBox(parent, width, frameTopH, depth, 0, baseY + height - frameTopH / 2, 0, MAT.whiteConcrete);
+
+      // Left / Right vertical end walls placed strictly BETWEEN top & bottom slabs (no coplanar overlap!)
+      if (!openLeftEnd) {
+        addBox(parent, sideT, innerBodyH, depth, -width / 2 + sideT / 2, innerBodyMidY, 0, MAT.whiteConcrete);
+      }
+      if (!openRightEnd) {
+        addBox(parent, sideT, innerBodyH, depth,  width / 2 - sideT / 2, innerBodyMidY, 0, MAT.whiteConcrete);
+      }
+
+      if (roofDeck) {
+        addBox(parent, width - 0.6, 0.12, depth - 0.8, 0, baseY + height + 0.07, 0, MAT.roofDeck);
+      }
+
+      // Horizontal white Mondrian divider (strictly between end walls, proud of louvers)
+      const splitY = baseY + splitAfterFloor * floorH;
+      const divH = 0.44;
+      const divW = width - (openLeftEnd ? 0.08 : sideT) - (openRightEnd ? 0.08 : sideT);
+      const divOffsetX = ((openLeftEnd ? -sideT * 0.5 : 0) + (openRightEnd ? sideT * 0.5 : 0));
+      const ribZ = faceSign * (depth / 2 - 0.10);
+      addBox(parent, divW, divH, 0.34, divOffsetX, splitY, ribZ, MAT.whiteConcrete);
+
+      // Staggered vertical white ribs strictly bounded between bottom slab, divider, and top slab (ZERO Z-fighting!)
+      const botRibStart = baseY + frameBotH;
+      const botRibEnd = splitY - divH / 2;
+      const botRibH = Math.max(0.2, botRibEnd - botRibStart);
+      const topRibStart = splitY + divH / 2;
+      const topRibEnd = baseY + height - frameTopH;
+      const topRibH = Math.max(0.2, topRibEnd - topRibStart);
+
+      verticalRibsBottom.forEach((rx) => addBox(parent, 0.42, botRibH, 0.34, rx, botRibStart + botRibH / 2, ribZ, MAT.whiteConcrete));
+      verticalRibsTop.forEach((rx) => addBox(parent, 0.42, topRibH, 0.34, rx, topRibStart + topRibH / 2, ribZ, MAT.whiteConcrete));
+
+      // 4 floors of curtain-backed ribbon windows + recessed dark aluminum AC/sun-shading louvers
+      const winW = width - (openLeftEnd ? 0.2 : sideT) - (openRightEnd ? 0.2 : sideT);
+      for (let f = 0; f < floors; f++) {
+        const fy = baseY + f * floorH + floorH * 0.47;
+        addBox(parent, winW, floorH * 0.5, 0.1, divOffsetX, fy, faceSign * (depth / 2 - 0.32), MAT.hostelWindow, false, false);
+        addBox(parent, winW, floorH * 0.5, 0.1, divOffsetX, fy, -faceSign * (depth / 2 - 0.32), MAT.hostelWindow, false, false);
+
+        const louverY = baseY + (f + 1) * floorH - 0.34;
+        // Keep louvers slightly behind rib front edge so white ribs sit crisp & proud without Z-fighting
+        addBox(parent, winW - 0.06, 0.28, 0.26, divOffsetX, louverY, faceSign * (depth / 2 - 0.18), MAT.louverDark);
+        addBox(parent, winW - 0.06, 0.28, 0.26, divOffsetX, louverY, -faceSign * (depth / 2 - 0.18), MAT.louverDark);
+      }
+
+      if (signText) {
+        const signMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(Math.min(width - 1.6, 14.4), 0.68),
+          new THREE.MeshStandardMaterial({
+            map: makeSignTexture(signText), roughness: 0.7,
+            polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+          })
+        );
+        signMesh.position.set(0, baseY + height - 0.41, faceSign * (depth / 2 + 0.04));
+        if (faceSign < 0) signMesh.rotation.y = Math.PI;
+        parent.add(signMesh);
+      }
+
+      // Slim rooftop guardrail
+      addBox(parent, width - 0.3, 0.07, 0.07, 0, baseY + height + 0.52, faceSign * (depth / 2 - 0.22), MAT.darkSteel, false, false);
+      addBox(parent, width - 0.3, 0.07, 0.07, 0, baseY + height + 0.26, faceSign * (depth / 2 - 0.22), MAT.darkSteel, false, false);
+    }
+
+    function createTree(x, y, z, scale = 1, canopyColor = 0x4b8540, slim = false, tallCanopy = false) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      const barkColor = tallCanopy ? 0xb5aba0 : 0x7d7266;
+      const barkMat = new THREE.MeshStandardMaterial({ color: barkColor, roughness: 0.92 });
+      const leafMat1 = new THREE.MeshStandardMaterial({ color: canopyColor, roughness: 0.85 });
+      const leafMat2 = new THREE.MeshStandardMaterial({ color: new THREE.Color(canopyColor).offsetHSL(0.015, 0.04, 0.07), roughness: 0.82 });
+
+      if (tallCanopy) {
+        const mainTrunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.24 * scale, 5.4 * scale, 9), barkMat);
+        mainTrunk.position.y = 2.7 * scale; mainTrunk.castShadow = true; g.add(mainTrunk);
+        const branches = [
+          [0.0, 5.2, 0.0, 0.35, 0.25, 3.2],
+          [0.0, 4.7, 0.0, -0.45, -0.30, 3.0],
+          [0.0, 5.0, 0.0, 0.15, -0.42, 2.8],
+          [0.0, 4.5, 0.0, -0.25, 0.38, 2.7]
+        ];
+        branches.forEach(([bx, by, bz, rx, rz, len]) => {
+          const br = new THREE.Mesh(new THREE.CylinderGeometry(0.055 * scale, 0.11 * scale, len * scale, 7), barkMat);
+          br.position.set((bx + Math.sin(rz) * len * 0.45) * scale, (by + len * 0.42) * scale, (bz + Math.sin(rx) * len * 0.45) * scale);
+          br.rotation.set(rx, 0, -rz); br.castShadow = true; g.add(br);
+        });
+        const puffs = [
+          [0, 8.2, 0, 1.85], [1.65, 7.6, 0.95, 1.45], [-1.55, 7.3, -0.9, 1.55],
+          [1.2, 8.8, -1.1, 1.35], [-1.2, 8.1, 1.25, 1.4], [0.25, 9.2, 0.35, 1.25],
+          [2.1, 6.7, -0.3, 1.1], [-2.0, 6.6, 0.4, 1.15]
+        ];
+        puffs.forEach(([px, py, pz, r], idx) => {
+          const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r * scale, 2), idx % 2 === 0 ? leafMat1 : leafMat2);
+          m.position.set(px * scale, py * scale, pz * scale);
+          m.scale.set(1.15, 0.72, 1.1);
+          m.castShadow = true; m.receiveShadow = true; g.add(m);
+        });
+      } else {
+        const trunkR = slim ? 0.075 : 0.21;
+        const trunkH = slim ? 2.3 : 2.9;
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(trunkR * 0.6 * scale, trunkR * scale, trunkH * scale, 8), barkMat);
+        trunk.position.y = (trunkH / 2) * scale; trunk.castShadow = true; g.add(trunk);
+        const puffs = slim
+          ? [[0, 2.7, 0, 0.78], [0.35, 2.35, 0.25, 0.56], [-0.32, 2.45, -0.22, 0.58], [0.1, 3.1, -0.1, 0.5]]
+          : [[0, 3.5, 0, 1.85], [1.25, 2.95, 0.7, 1.35], [-1.15, 3.05, -0.6, 1.4], [0.5, 4.15, -0.65, 1.25], [-0.55, 2.85, 1.05, 1.25]];
+        puffs.forEach(([px, py, pz, r], idx) => {
+          const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r * scale, 2), idx % 2 === 0 ? leafMat1 : leafMat2);
+          m.position.set(px * scale, py * scale, pz * scale);
+          m.scale.set(1.08, 0.82, 1.05);
+          m.castShadow = true; m.receiveShadow = true; g.add(m);
+        });
+      }
+      return g;
+    }
+
+    function createStreetLamp(x, y, z, rotY = 0) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.rotation.y = rotY;
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 5.8, 8), MAT.darkSteel);
+      pole.position.y = 2.9; pole.castShadow = true; g.add(pole);
+      addBox(g, 0.1, 0.1, 1.45, 0, 5.75, 0.65, MAT.darkSteel);
+      addBox(g, 0.34, 0.12, 0.62, 0, 5.68, 1.25, MAT.lampGlow, false, false);
+      return g;
+    }
+
+    function createBollard(x, y, z) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      addBox(g, 0.22, 0.82, 0.22, 0, 0.41, 0, MAT.darkSteel);
+      addBox(g, 0.24, 0.14, 0.24, 0, 0.72, 0, MAT.lampGlow, false, false);
+      return g;
+    }
+
+    /* =========================================================================
+       CONTINUOUS FLUSH-MERGED 3-WING COMPLEX (ZERO GAPS & ZERO Z-FIGHTING)
+       ========================================================================= */
+    // Exact geometry:
+    // - Feng Yu (Center): x ∈ [-8.2, +8.2], z ∈ [-12.8, -5.2] (width 16.4, depth 7.6)
+    // - Left Wing (Ina Ho Chan Un Chan): pivots at exact front-left corner (-8.2, -5.2)
+    //   with gentle obtuse bend LEFT_ANG = 0.66 rad (~38°) and hostel local z ∈ [-7.6, 0],
+    //   so its inner front face merges 100% FLUSH with Feng Yu's front face!
+    // - Right Wing (Dr David & Mrs Marina Chu): meets Feng Yu cleanly at (+8.2, -5.2)
+    //   running forward along +Z with zero overlapping coplanar slabs.
+    const LEFT_ANG = 0.66;
+    const WEST_CORNER_X = -8.2;
+    const WEST_CORNER_Z = -5.2;
+    const EAST_CORNER_X = 8.2;
+    const EAST_CORNER_Z = -5.2;
+
+    // 1. CENTRAL BLOCK — FENG YU BUILDING (風雨樓)
+    const fengYu = new THREE.Group();
+    fengYu.position.set(0, 0, -9.0);
+    collegeGroup.add(fengYu);
+
+    // Ground Floor Dark Glass Lobby (y = 0 to 4.2)
+    addBox(fengYu, 16.4, 4.2, 7.5, 0, 2.1, -0.05, MAT.slateFacade);
+    addBox(fengYu, 13.4, 3.8, 0.16, 0, 1.9, 3.74, MAT.glassDining, false, false);
+    for (let x = -5.8; x <= 5.8; x += 2.32) addBox(fengYu, 0.16, 4.0, 0.26, x, 2.0, 3.80, MAT.darkSteel);
+    // Cantilevered glass entrance canopy
+    addBox(fengYu, 10.2, 0.12, 2.2, 0.4, 3.45, 4.9, MAT.glassClear, false, false);
+    addBox(fengYu, 10.3, 0.1, 0.12, 0.4, 3.45, 5.98, MAT.darkSteel, false, false);
+
+    // Authentic Split 1/F–2/F Podium: Recessed Open-Air Balcony (left) + Warm Vertical Timber Louvers (right)
+    addBox(fengYu, 16.36, 3.2, 6.2, 0, 5.8, -0.65, MAT.slateFacade);
+    addBox(fengYu, 9.6, 3.2, 1.28, 3.38, 5.8, 3.08, MAT.timberLouver);
+    addBox(fengYu, 1.1, 0.85, 0.14, 0.2, 6.2, 3.74, MAT.darkSteel, false, false);
+    addBox(fengYu, 1.5, 0.65, 0.14, 4.1, 6.25, 3.74, MAT.darkSteel, false, false);
+    // Left half open-air 1/F link terrace with glass railing
+    addBox(fengYu, 6.6, 2.9, 0.14, -4.8, 5.7, 2.55, MAT.glassDining, false, false);
+    addBox(fengYu, 6.6, 0.18, 1.3, -4.8, 4.28, 3.12, MAT.whiteConcrete);
+    addBox(fengYu, 6.6, 1.05, 0.08, -4.8, 4.88, 3.70, MAT.glassClear, false, false);
+
+    // Upper 4-Story White-Framed Hostel Block (open ends flush-merged into miter wedges)
+    buildHostelBlock(fengYu, {
+      width: 16.4, height: 10.2, depth: 7.6, baseY: 7.4,
+      floors: 4, splitAfterFloor: 2,
+      verticalRibsTop: [-2.5, 2.5],
+      verticalRibsBottom: [-3.5, 1.7],
+      frontFace: '+z',
+      signText: 'FENG YU BUILDING  風雨樓',
+      openLeftEnd: true,
+      openRightEnd: true
+    });
+
+    // Recessed dark-grey 5th-floor mechanical penthouse + Floating White Cantilevered Roof Canopy on slim steel columns
+    addBox(fengYu, 16.6, 1.65, 6.4, 0, 18.42, -0.45, MAT.slateFacade);
+    [-6.6, -2.2, 2.2, 6.6].forEach((cx) => addBox(fengYu, 0.2, 0.62, 0.2, cx, 19.55, 2.8, MAT.darkSteel));
+    addBox(fengYu, 19.4, 0.38, 8.6, 0, 19.98, -0.1, MAT.whiteConcrete);
+
+    // 2. PRECISION MITERED WEST CORNER WEDGE (FILLS REAR TRIANGLE CLEANLY — ZERO OVERLAP!)
+    // Exact rear triangle behind (-8.2, -5.2):
+    // P0 = (0, 0) at (-8.2, -5.2)
+    // P1 = (0, -7.6) at Feng Yu back-left (-8.2, -12.8)
+    // P2 = (-7.6 * sin(LEFT_ANG), -7.6 * cos(LEFT_ANG)) at Left Wing back-right
+    function addExtrudedWedge(parent, pts, yMin, yMax, mat) {
+      const shape = new THREE.Shape();
+      shape.moveTo(pts[0][0], -pts[0][1]);
+      for (let i = 1; i < pts.length; i++) shape.lineTo(pts[i][0], -pts[i][1]);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: yMax - yMin, bevelEnabled: false });
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.y = yMin;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+      return mesh;
+    }
+
+    const westWedge = new THREE.Group();
+    westWedge.position.set(WEST_CORNER_X, 0, WEST_CORNER_Z);
+    collegeGroup.add(westWedge);
+
+    const wP0 = [0, 0];
+    const wP1 = [0.02, -7.6];
+    const wP2 = [-7.6 * Math.sin(LEFT_ANG) - 0.02, -7.6 * Math.cos(LEFT_ANG)];
+    // Full structural slate miter wedge (inset slightly in Y from white slabs to prevent coplanar Z-fighting)
+    addExtrudedWedge(westWedge, [wP0, wP1, wP2], 0, 7.39, MAT.slateFacade);
+    addExtrudedWedge(westWedge, [wP0, wP1, wP2], 8.06, 16.77, MAT.slateFacade);
+    addExtrudedWedge(westWedge, [wP0, wP1, wP2], 17.62, 19.25, MAT.slateFacade);
+    // Continuous mitered white bottom & top frame slabs (exact flush height with Feng Yu & Left Wing!)
+    addExtrudedWedge(westWedge, [wP0, wP1, wP2], 7.40, 8.05, MAT.whiteConcrete);
+    addExtrudedWedge(westWedge, [wP0, wP1, wP2], 16.78, 17.60, MAT.whiteConcrete);
+
+    // Signature 4-Story Recessed Glass Corner Atrium tucked cleanly in the obtuse inner crease
+    const westAtrium = new THREE.Group();
+    westAtrium.position.set(WEST_CORNER_X + 0.1, 0, WEST_CORNER_Z + 0.05);
+    westAtrium.rotation.y = LEFT_ANG * 0.5;
+    collegeGroup.add(westAtrium);
+    addBox(westAtrium, 2.6, 8.7, 0.22, 0, 12.4, -0.05, MAT.glassAtrium, false, false);
+    for (let gx = -1.0; gx <= 1.0; gx += 1.0) addBox(westAtrium, 0.1, 8.7, 0.28, gx, 12.4, -0.02, MAT.darkSteel);
+    for (let gy = 9.4; gy <= 15.8; gy += 2.15) addBox(westAtrium, 2.6, 0.14, 0.28, 0, gy, -0.02, MAT.darkSteel);
+
+    // 3. LEFT WING — INA HO CHAN UN CHAN BUILDING (MOVED BACKWARD & FLUSH-MERGED!)
+    const leftPivot = new THREE.Group();
+    leftPivot.position.set(WEST_CORNER_X, 0, WEST_CORNER_Z);
+    leftPivot.rotation.y = LEFT_ANG;
+    collegeGroup.add(leftPivot);
+
+    const leftWidth = 20.4;
+    const leftDepth = 7.6;
+    const leftCenterX = -leftWidth / 2;   // -10.2 -> right end sits at local x = 0
+    const leftCenterZ = -leftDepth / 2;   // -3.8  -> front face sits at local z = 0 (EXACTLY flush with Feng Yu!)
+
+    // Lower Stepped-Out Beige Limestone Podium flowing seamlessly into Feng Yu lobby
+    addBox(leftPivot, 19.2, 4.8, 9.2, leftCenterX + 0.5, 2.4, leftCenterZ + 1.0, MAT.limestone);
+    addBox(leftPivot, 15.2, 3.5, 0.16, leftCenterX + 0.2, 2.3, leftCenterZ + 5.62, MAT.glassDining, false, false);
+    for (let wx = leftCenterX - 6.8; wx <= leftCenterX + 7.2; wx += 2.0) {
+      addBox(leftPivot, 0.22, 3.7, 0.26, wx, 2.3, leftCenterZ + 5.66, MAT.darkSteel);
+    }
+    addBox(leftPivot, 19.2, 2.55, 9.0, leftCenterX + 0.5, 6.08, leftCenterZ + 0.9, MAT.slateFacade);
+    addBox(leftPivot, 15.2, 1.1, 0.14, leftCenterX + 0.2, 6.05, leftCenterZ + 5.42, MAT.hostelWindow, false, false);
+    addBox(leftPivot, 18.8, 0.14, 2.1, leftCenterX + 0.5, 7.32, leftCenterZ + 4.4, MAT.roofDeck);
+
+    // Sweeping dark-stone retaining wall & planter hugging the left edge of the Piazza
+    addBox(leftPivot, 18.0, 1.45, 1.7, leftCenterX + 0.2, 0.72, leftCenterZ + 6.5, MAT.stoneWall);
+    addBox(leftPivot, 17.4, 0.42, 1.25, leftCenterX + 0.2, 1.62, leftCenterZ + 6.45, MAT.grass);
+
+    // Upper 4-Story White-Framed Hostel Block (flush-merged with Feng Yu at local x=0, z=0!)
+    const leftHostel = new THREE.Group();
+    leftHostel.position.set(leftCenterX, 0, leftCenterZ);
+    leftPivot.add(leftHostel);
+
+    buildHostelBlock(leftHostel, {
+      width: leftWidth, height: 10.2, depth: leftDepth, baseY: 7.4,
+      floors: 4, splitAfterFloor: 2,
+      verticalRibsTop: [-6.4, -2.8, 1.8, 6.0],
+      verticalRibsBottom: [-4.2, 3.2],
+      frontFace: '+z',
+      signText: 'INA HO CHAN UN CHAN BUILDING  何陳婉珍樓',
+      roofDeck: true,
+      openRightEnd: true
+    });
+
+    // Wrap-around recessed corner windows & projecting dark concrete eyebrow ledges on far-left (-X) gable
+    addBox(leftHostel, 0.36, 8.7, 5.6, -10.18, 12.5, 0.0, MAT.slateFacade);
+    for (let f = 0; f < 4; f++) {
+      addBox(leftHostel, 0.14, 1.32, 5.0, -10.38, 8.55 + f * 2.55, 0.0, MAT.hostelWindow, false, false);
+      addBox(leftHostel, 0.42, 0.28, 5.3, -10.42, 9.55 + f * 2.55, 0.0, MAT.louverDark);
+    }
+
+    // Rooftop dark mechanical penthouse box on far-left corner
+    addBox(leftHostel, 4.0, 2.5, 3.8, -6.8, 18.85, -0.6, MAT.slateFacade);
+
+    // 4. RIGHT WING — DR DAVID & MRS MARINA CHU BUILDING (CLEAN FLUSH JOIN AT EAST CORNER)
+    const rightPivot = new THREE.Group();
+    rightPivot.position.set(EAST_CORNER_X, 0, EAST_CORNER_Z);
+    collegeGroup.add(rightPivot);
+
+    // Right Wing Hostel spans local x ∈ [0, 7.4] (center 3.7), local z ∈ [-7.6, 14.8] (length 22.4, center 3.6)
+    // This meets Feng Yu's right end x = 0 cleanly with ZERO overlapping boxes!
+    const rightHostelLen = 22.4;
+    const rightCenterZ = 3.6;
+
+    // Ground Floor Dining Hall Full-Height Dark Glass Curtain Wall (y = 0 to 4.6)
+    addBox(rightPivot, 10.6, 4.6, 22.8, 2.2, 2.3, rightCenterZ + 0.1, MAT.darkSteel);
+    addBox(rightPivot, 0.18, 4.3, 21.4, -3.12, 2.25, rightCenterZ + 0.2, MAT.glassDining, false, false);
+    addBox(rightPivot, 9.8, 4.3, 0.18, 2.2, 2.25, 15.12, MAT.glassDining, false, false);
+    for (let mz = -6.2; mz <= 14.4; mz += 2.06) addBox(rightPivot, 0.22, 4.5, 0.15, -3.16, 2.25, mz, MAT.darkSteel);
+
+    // Thick Beige Limestone Fascia Band framing the 2/F Terrace Deck
+    addBox(rightPivot, 11.4, 1.25, 23.4, 2.2, 5.22, rightCenterZ + 0.2, MAT.limestone);
+    addBox(rightPivot, 4.6, 0.14, 21.8, -1.1, 5.91, rightCenterZ + 0.3, MAT.woodDeck);
+    // Frameless glass balustrade
+    addBox(rightPivot, 0.1, 1.05, 22.2, -3.45, 6.44, rightCenterZ + 0.3, MAT.glassClear, false, false);
+    addBox(rightPivot, 4.7, 1.05, 0.1, -1.1, 6.44, 15.42, MAT.glassClear, false, false);
+    addBox(rightPivot, 0.18, 2.3, 20.6, 0.12, 6.95, rightCenterZ + 0.2, MAT.glassDining, false, false);
+
+    // 4 Yellow Patio Umbrellas, Outdoor Cafe Sets + 4 Slim Terrace Trees + 2 Ground Courtyard Trees
+    [-2.5, 2.5, 7.5, 12.2].forEach((uz) => {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.05, 8), MAT.darkSteel);
+      pole.position.set(-1.1, 6.92, uz); rightPivot.add(pole);
+      const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.02, 0.62, 8), MAT.umbrellaYellow);
+      canopy.position.set(-1.1, 7.94, uz); canopy.castShadow = true; rightPivot.add(canopy);
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.08, 12), MAT.woodDeck);
+      table.position.set(-1.1, 6.46, uz); rightPivot.add(table);
+      [-0.78, 0.78].forEach((cz) => addBox(rightPivot, 0.42, 0.42, 0.42, -1.1, 6.18, uz + cz, MAT.darkSteel));
+      rightPivot.add(createTree(-2.5, 5.98, uz + 1.3, 0.68, 0x5c8c48, true));
+    });
+    // Two signature small architectural trees planted in front of the Ground Floor Dining Hall glass
+    [0.2, 6.8].forEach((tz) => {
+      addBox(rightPivot, 1.35, 0.22, 1.35, -4.45, 0.12, tz, MAT.stoneWall, false, true);
+      rightPivot.add(createTree(-4.45, 0.22, tz, 0.85, 0x548542, true));
+    });
+
+    // Upper 4-Story White-Framed Hostel Block (flush at x = 0 with Feng Yu!)
+    const rightHostel = new THREE.Group();
+    rightHostel.position.set(3.72, 0, rightCenterZ);
+    rightHostel.rotation.y = -Math.PI / 2;
+    rightPivot.add(rightHostel);
+
+    buildHostelBlock(rightHostel, {
+      width: rightHostelLen, height: 10.2, depth: 7.4, baseY: 7.4,
+      floors: 4, splitAfterFloor: 3,
+      verticalRibsTop: [-5.6, -1.6, 5.4],
+      verticalRibsBottom: [-5.6, -1.6, 5.4],
+      frontFace: '+z',
+      openRightEnd: false
+    });
+
+    // Signature 4-Story Full-Height Front Glass Curtain-Wall Atrium (+Z end)
+    addBox(rightPivot, 5.8, 8.72, 0.22, 3.72, 12.42, 14.84, MAT.glassAtrium, false, false);
+    for (let fl = 0; fl < 4; fl++) addBox(rightPivot, 5.8, 0.2, 1.5, 3.72, 8.15 + fl * 2.45, 14.0, MAT.whiteConcrete);
+    for (let mx = 1.6; mx <= 5.8; mx += 1.4) addBox(rightPivot, 0.14, 8.72, 0.3, mx, 12.42, 14.88, MAT.darkSteel);
+
+    // Sleek Recessed Top 5th-Floor Glass Penthouse & Subtle Solar Roof Array
+    addBox(rightPivot, 6.5, 1.65, 20.6, 3.72, 18.42, rightCenterZ - 0.5, MAT.slateFacade);
+    addBox(rightPivot, 6.62, 0.92, 20.66, 3.72, 18.45, rightCenterZ - 0.5, MAT.hostelWindow, false, false);
+    addBox(rightPivot, 7.2, 0.32, 21.6, 3.72, 19.35, rightCenterZ - 0.3, MAT.slateFacade);
+    for (let sz = -4.5; sz <= 9.5; sz += 2.6) {
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.06, 1.25), MAT.solarPanel);
+      panel.position.set(3.72, 19.72, sz); panel.rotation.x = 0.22; panel.castShadow = true; rightPivot.add(panel);
+    }
+
+    /* =========================================================================
+       5. ELEVATED PIAZZA, SLOPED DRIVEWAY RAMP, ENTRANCE STAIRS & SIGN GARDEN
+       ========================================================================= */
+    const siteGroup = new THREE.Group();
+    scene.add(siteGroup);
+
+    // Real CW Chu College site geometry:
+    // - Lower red-brick Campus Circuit North sidewalk apron sits at y = 0.14
+    // - Main Courtyard Piazza & all 3 college wings sit elevated on the upper podium at y = 1.15
+    // - Left side features a sloped grey-paver driveway ramp rising from y = 0.14 to y = 1.15
+    // - Center features 6 wide grey stone steps climbing from the lower apron up to the piazza,
+    //   bounded on the left by the curved stone retaining wall + planter and on the right by the
+    //   CW Chu Emblem Pillar, low sign wall, and sloped landscaped eucalyptus garden bank.
+    const APRON_Y = 0.14;
+    const PIAZZA_Y = 1.15;
+    collegeGroup.position.y = PIAZZA_Y;
+
+    // Helper: extrude a YZ-profile solid cleanly along X (for sloped driveway ramp & garden bank)
+    function addYZExtrudedSlope(parent, yzPts, xStart, xEnd, mat) {
+      const shape = new THREE.Shape();
+      shape.moveTo(yzPts[0][0], yzPts[0][1]); // (z, y)
+      for (let i = 1; i < yzPts.length; i++) shape.lineTo(yzPts[i][0], yzPts[i][1]);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: xEnd - xStart, bevelEnabled: false });
+      // Map shape X->world Z, shape Y->world Y, extrude Z->world X
+      geo.rotateY(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.x = xEnd;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+      return mesh;
+    }
+
+    // A. Lower Red-Brick Entrance Apron / Sidewalk along Campus Circuit North (y = 0 to 0.14)
+    addBox(siteGroup, 38.0, APRON_Y, 4.2, -2.5, APRON_Y / 2, 18.4, MAT.redBrick, false, true);
+    addBox(siteGroup, 13.0, APRON_Y, 3.2, -1.2, APRON_Y / 2, 15.0, MAT.redBrick, false, true);
+
+    // B. Elevated Main Courtyard Piazza Podium (top flush at y = PIAZZA_Y = 1.15)
+    // Rear & mid podium under Feng Yu + Left Wing + Right Wing (x in [-22.5, 14.5], z in [-14.0, 10.8])
+    addBox(siteGroup, 37.0, PIAZZA_Y - 0.12, 24.8, -4.0, (PIAZZA_Y - 0.12) / 2, -1.6, MAT.stoneWall, true, true);
+    addBox(siteGroup, 37.0, 0.12, 24.8, -4.0, PIAZZA_Y - 0.06, -1.6, MAT.piazzaPaver, false, true);
+
+    // Upper piazza landing ahead of Feng Yu & Right Wing (x in [-7.8, 14.5], z in [10.8, 13.5])
+    addBox(siteGroup, 22.3, PIAZZA_Y - 0.12, 2.7, 3.35, (PIAZZA_Y - 0.12) / 2, 12.15, MAT.stoneWall, true, true);
+    addBox(siteGroup, 22.3, 0.12, 2.7, 3.35, PIAZZA_Y - 0.06, 12.15, MAT.piazzaPaver, false, true);
+
+    // Right Wing forward podium extension under the Dining Hall (x in [4.6, 14.5], z in [13.5, 15.7])
+    addBox(siteGroup, 9.9, PIAZZA_Y - 0.12, 2.2, 9.55, (PIAZZA_Y - 0.12) / 2, 14.6, MAT.stoneWall, true, true);
+    addBox(siteGroup, 9.9, 0.12, 2.2, 9.55, PIAZZA_Y - 0.06, 14.6, MAT.piazzaPaver, false, true);
+
+    // C. Sloped Driveway / Pedestrian Ramp on the Left (x in [-18.8, -8.2], z in [10.8, 17.4])
+    // Climbs smoothly from lower sidewalk (z = 17.4, y = 0.14) up to elevated piazza (z = 10.8, y = 1.15)
+    addYZExtrudedSlope(siteGroup, [
+      [10.8, 0.0],
+      [17.4, 0.0],
+      [17.4, APRON_Y],
+      [10.8, PIAZZA_Y]
+    ], -18.8, -8.2, MAT.piazzaPaver);
+    // Subtle dark-slate drainage channel strip along the bottom edge of the ramp
+    addBox(siteGroup, 10.6, 0.04, 0.24, -13.5, APRON_Y + 0.01, 17.52, MAT.darkSteel, false, true);
+
+    // D. Curved / Stepped Stone Retaining Wall + Planter separating the Driveway Ramp from the Stairs
+    addBox(siteGroup, 0.72, 1.48, 3.6, -7.85, 0.74, 15.0, MAT.stoneWall, true, true);
+    addBox(siteGroup, 1.35, 1.18, 1.05, -8.15, 0.59, 16.55, MAT.stoneWall, true, true);
+    addBox(siteGroup, 0.52, 0.26, 3.1, -7.85, 1.54, 14.95, MAT.grass, false, true);
+    addBox(siteGroup, 1.05, 0.22, 0.78, -8.15, 1.24, 16.55, MAT.grass, false, true);
+
+    // E. 6 Wide Grey Stone Entrance Steps climbing flush from Lower Apron (0.14) to Upper Piazza (1.15)
+    const numSteps = 6;
+    const stepTotalH = PIAZZA_Y - APRON_Y;
+    const stepH = stepTotalH / numSteps;
+    const stepD = 3.0 / numSteps;
+    for (let st = 0; st < numSteps; st++) {
+      const topY = APRON_Y + (st + 1) * stepH;
+      const zCenter = 16.5 - (st + 0.5) * stepD;
+      addBox(siteGroup, 3.9, topY - APRON_Y, stepD + 0.02, -5.55, APRON_Y + (topY - APRON_Y) / 2, zCenter, MAT.piazzaPaver, true, true);
+      // Crisp subtle darker riser nosing
+      addBox(siteGroup, 3.92, 0.035, 0.04, -5.55, topY - 0.018, zCenter + stepD / 2, MAT.stoneWall, false, true);
+    }
+
+    // F. Sloped Landscaped Garden Bank neatly tucked behind the L-shaped sign (x in [-1.8, 9.6], z in [13.5, 16.8])
+    addYZExtrudedSlope(siteGroup, [
+      [13.5, 0.0],
+      [16.8, 0.0],
+      [16.8, APRON_Y + 0.08],
+      [13.5, PIAZZA_Y + 0.06]
+    ], -1.8, 9.6, MAT.grass);
+    // Low stone planter curb framing the right edge of the steps
+    addBox(siteGroup, 0.35, 0.85, 3.3, -3.55, 0.56, 15.1, MAT.stoneWall, true, true);
+
+    // G. Iconic L-Shaped CW Chu College Limestone Entrance Monument (crisp 90° L-plan viewed from top)
+    // - Arm 1 (Left-front tall cantilevered monolith along Z): faces -X toward the driveway ramp & stairs ('CW CHU COLLEGE' + crimson shield)
+    // - Arm 2 (Front low horizontal wall along +X): faces +Z toward Campus Circuit North ('敬文書院 CW CHU COLLEGE' + shield)
+    const cwcSignGroup = new THREE.Group();
+    cwcSignGroup.position.set(-2.3, APRON_Y, 17.35);
+    siteGroup.add(cwcSignGroup);
+
+    // 1) Arm 1 (Tall Cantilevered Monolith running along -Z, facing -X toward stairs & ramp)
+    addBox(cwcSignGroup, 0.50, 0.22, 2.05, 0, 0.11, -0.75, MAT.darkSteel);
+    addBox(cwcSignGroup, 0.62, 2.25, 2.10, 0, 0.22 + 1.125, -0.75, MAT.limestone);
+    // Iconic cantilevered top rectangular header projecting forward (+Z) over the L-corner
+    addBox(cwcSignGroup, 0.62, 0.90, 2.68, 0, 0.22 + 2.25 + 0.45, -0.46, MAT.limestone);
+
+    const signHeaderTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 172;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#d6cbb9'; ctx.fillRect(0, 0, 512, 172);
+      ctx.fillStyle = '#3d3730';
+      ctx.font = '700 56px Georgia, serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('CW CHU', 28, 70);
+      ctx.font = '700 54px Georgia, serif';
+      ctx.fillText('COLLEGE', 110, 140);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const arm1HeaderMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.54, 0.82),
+      new THREE.MeshStandardMaterial({
+        map: signHeaderTex, roughness: 0.76,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+      })
+    );
+    arm1HeaderMesh.rotation.y = -Math.PI / 2;
+    arm1HeaderMesh.position.set(-0.325, 0.22 + 2.25 + 0.45, -0.46);
+    cwcSignGroup.add(arm1HeaderMesh);
+
+    const shieldOnlyTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 280;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#d6cbb9'; ctx.fillRect(0, 0, 256, 280);
+      ctx.fillStyle = '#9b1f28';
+      ctx.beginPath();
+      ctx.moveTo(64, 24); ctx.lineTo(192, 24); ctx.lineTo(192, 148);
+      ctx.quadraticCurveTo(128, 212, 64, 148);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#f4f0e6'; ctx.lineWidth = 7; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(74, 42); ctx.lineTo(182, 160); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(182, 42); ctx.lineTo(74, 160); ctx.stroke();
+      ctx.fillStyle = '#f4f0e6';
+      ctx.font = '700 44px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('敬', 128, 122);
+      ctx.fillStyle = '#f4f0e6';
+      ctx.fillRect(50, 208, 156, 28);
+      ctx.strokeStyle = '#9b1f28'; ctx.lineWidth = 3;
+      ctx.strokeRect(50, 208, 156, 28);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const arm1ShieldMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.75, 1.92),
+      new THREE.MeshStandardMaterial({
+        map: shieldOnlyTex, roughness: 0.78,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+      })
+    );
+    arm1ShieldMesh.rotation.y = -Math.PI / 2;
+    arm1ShieldMesh.position.set(-0.325, 0.22 + 1.15, -0.75);
+    cwcSignGroup.add(arm1ShieldMesh);
+
+    // 2) Arm 2 (Low Horizontal Limestone Wall running along +X parallel to sidewalk, facing +Z toward road)
+    const sideLen = 6.2;
+    addBox(cwcSignGroup, sideLen - 0.1, 0.22, 0.50, sideLen / 2 - 0.31, 0.11, 0, MAT.darkSteel);
+    addBox(cwcSignGroup, sideLen, 1.06, 0.62, sideLen / 2 - 0.31, 0.22 + 0.53, 0, MAT.limestone);
+
+    const sideWallTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 1024; c.height = 196;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#d6cbb9'; ctx.fillRect(0, 0, 1024, 196);
+      ctx.fillStyle = '#9b1f28';
+      ctx.beginPath();
+      ctx.moveTo(46, 36); ctx.lineTo(124, 36); ctx.lineTo(124, 114);
+      ctx.quadraticCurveTo(85, 156, 46, 114);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#f4f0e6'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.fillStyle = '#f4f0e6';
+      ctx.font = '700 32px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('敬', 85, 100);
+      ctx.fillStyle = '#3d3730';
+      ctx.font = '700 58px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('敬文書院  CW CHU COLLEGE', 158, 102);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const arm2FrontMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(sideLen - 0.25, 0.88),
+      new THREE.MeshStandardMaterial({
+        map: sideWallTex, roughness: 0.78,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+      })
+    );
+    arm2FrontMesh.position.set(sideLen / 2 - 0.31, 0.22 + 0.53, 0.325);
+    cwcSignGroup.add(arm2FrontMesh);
+
+    // Sleek walkway bollards along the lower entrance apron
+    [[-18.8, APRON_Y, 18.0], [-8.8, APRON_Y, 18.0], [7.8, APRON_Y, 18.0], [13.2, APRON_Y, 18.0]].forEach(([bx, by, bz]) => {
+      siteGroup.add(createBollard(bx, by, bz));
+    });
+
+    // Tall Pale-Barked Eucalyptus Trees rising cleanly from the sloped front garden bank
+    siteGroup.add(createTree(0.2, 0.65, 15.2, 1.22, 0x5c9642, false, true));
+    siteGroup.add(createTree(4.6, 0.78, 14.5, 1.12, 0x4f893b, false, true));
+    siteGroup.add(createTree(8.4, 0.52, 16.0, 0.98, 0x4a8238, false, true));
+    siteGroup.add(createTree(15.6, APRON_Y, 16.6, 1.18, 0x4b8038, false, true));
+
+    // Campus Circuit North Streetlamps along the lower red-brick sidewalk (clear of driveway ramp)
+    [-19.6, 2.8, 15.0].forEach((lx) => siteGroup.add(createStreetLamp(lx, APRON_Y, 19.2, 0)));
+
+    // Disable Three.js frustum culling so MapLibre's Mercator projection matrix never clips meshes
+    scene.traverse((obj) => { if (obj.isMesh) obj.frustumCulled = false; });
+
+    /* =========================================================================
+       HONG KONG TIME HELPER & DAYLIGHT MATERIAL CALIBRATION
+       ========================================================================= */
+    function getHKTime() {
+      const now = new Date();
+      const hkStr = now.toLocaleString('en-US', { timeZone: 'Asia/Hong_Kong' });
+      const hk = new Date(hkStr);
+      return {
+        day: hk.getDay(),
+        hours: hk.getHours(),
+        minutes: hk.getMinutes(),
+        hourFloat: hk.getHours() + hk.getMinutes() / 60,
+        formatted: hk.toLocaleTimeString('en-HK', { hour: '2-digit', minute: '2-digit', hour12: false })
+      };
+    }
+
+    function applyAutoLighting() {
+      MAT.hostelWindow.emissiveIntensity = 0.08;
+      MAT.glassAtrium.emissiveIntensity = 0.16;
+      MAT.glassDining.emissiveIntensity = 0.18;
+      MAT.lampGlow.emissiveIntensity = 0.2;
+    }
+    applyAutoLighting();
+
+    /* =========================================================================
+       ENHANCED CUHK FOOD HUB (CURATED DIRECTORY + ONLINE ORDERING)
+       ========================================================================= */
+    const FAV_KEY = 'cwchu_fav_canteens_v2';
+    const RECENT_KEY = 'cwchu_recent_canteens_v2';
+
+    function loadJSON(key, fallback) {
+      try { const raw = localStorage.getItem(key); if (raw) return JSON.parse(raw); } catch (_) {}
+      return fallback;
+    }
+
+    let favIds = new Set(loadJSON(FAV_KEY, ['cwchu']));
+    let recentIds = loadJSON(RECENT_KEY, []);
+
+    function getCanteenStatus(canteen, hk) {
+      const s = canteen.schedule;
+      if (!s) return { open: true, detail: 'Check campus notice for hours' };
+
+      const fmtRemain = (hrs) => {
+        const totalMins = Math.max(1, Math.round(hrs * 60));
+        const hh = Math.floor(totalMins / 60);
+        const mm = totalMins % 60;
+        return hh > 0 ? `${hh}h ${mm}m` : `${mm}m`;
+      };
+
+      if (s.close > 24 && hk.hourFloat < s.close - 24) {
+        const prevDay = (hk.day + 6) % 7;
+        if (s.days.includes(prevDay)) {
+          return { open: true, detail: `Closes in ${fmtRemain((s.close - 24) - hk.hourFloat)}` };
+        }
+      }
+
+      let openT = s.open;
+      let closeT = s.close;
+      let validDay = s.days.includes(hk.day);
+      if (hk.day === 6 && s.satOpen !== undefined) { openT = s.satOpen; closeT = s.satClose; validDay = true; }
+      if (hk.day === 0 && s.sunOpen !== undefined) { openT = s.sunOpen; closeT = s.sunClose; validDay = true; }
+
+      if (validDay && hk.hourFloat >= openT && hk.hourFloat < closeT) {
+        return { open: true, detail: `Closes in ${fmtRemain(closeT - hk.hourFloat)}` };
+      }
+      if (validDay && hk.hourFloat < openT) {
+        return { open: false, detail: `Opens today in ${fmtRemain(openT - hk.hourFloat)}` };
+      }
+      const nextOpenStr = `${String(Math.floor(s.open)).padStart(2, '0')}:${String(Math.round((s.open % 1) * 60)).padStart(2, '0')}`;
+      return { open: false, detail: `Next opening ${nextOpenStr}` };
+    }
+
+    let currentFoodFilter = 'all';
+    let searchQuery = '';
+    let pickedFoodId = null;
+
+    function recordRecent(id) {
+      recentIds = [id, ...recentIds.filter((x) => x !== id)].slice(0, 3);
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(recentIds)); } catch (_) {}
+      renderRecent();
+    }
+
+    function renderRecent() {
+      const strip = document.getElementById('recent-strip');
+      const wrap = document.getElementById('recent-pills');
+      const matched = recentIds
+        .map((id) => COLLEGE_CONFIG.canteens.find((c) => c.id === id))
+        .filter((c) => c && c.orderUrl);
+      if (matched.length === 0) { strip.classList.remove('visible'); return; }
+      strip.classList.add('visible');
+      wrap.innerHTML = '';
+      matched.forEach((c) => {
+        const a = document.createElement('a');
+        a.className = 'recent-pill';
+        a.href = c.orderUrl; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.textContent = `${c.emoji} ${c.name}`;
+        wrap.appendChild(a);
+      });
+    }
+
+    function renderFoodHub() {
+      const hk = getHKTime();
+      const all = COLLEGE_CONFIG.canteens;
+      const openCount = all.filter((c) => getCanteenStatus(c, hk).open).length;
+      document.getElementById('hk-clock').textContent = `${openCount} of ${all.length} open · ${hk.formatted} HKT`;
+
+      const listEl = document.getElementById('food-list');
+      listEl.innerHTML = '';
+
+      const q = searchQuery.trim().toLowerCase();
+      const filtered = all.filter((c) => {
+        const st = getCanteenStatus(c, hk);
+        if (currentFoodFilter === 'open' && !st.open) return false;
+        if (currentFoodFilter === 'fav' && !favIds.has(c.id)) return false;
+        if (['order', 'meals', 'drinks', 'late'].includes(currentFoodFilter) && !(c.categories || []).includes(currentFoodFilter)) return false;
+        if (q) {
+          const hay = `${c.name} ${c.zhName || ''} ${c.location || ''} ${(c.tags || []).join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        const aOpen = getCanteenStatus(a, hk).open ? 1 : 0;
+        const bOpen = getCanteenStatus(b, hk).open ? 1 : 0;
+        if (bOpen !== aOpen) return bOpen - aOpen;
+        const aFav = favIds.has(a.id) ? 1 : 0;
+        const bFav = favIds.has(b.id) ? 1 : 0;
+        if (bFav !== aFav) return bFav - aFav;
+        const aOrd = a.orderUrl ? 1 : 0;
+        const bOrd = b.orderUrl ? 1 : 0;
+        return bOrd - aOrd;
+      });
+
+      if (filtered.length === 0) {
+        listEl.innerHTML = `<div style="grid-column:1/-1;background:rgba(255,255,255,0.04);border:1px solid var(--glass-border);border-radius:12px;padding:20px;text-align:center;color:var(--text-secondary);font-size:12.5px;">No matching canteens right now. Try switching back to <strong>All</strong>.</div>`;
+        return;
+      }
+
+      filtered.forEach((c) => {
+        const st = getCanteenStatus(c, hk);
+        const starred = favIds.has(c.id);
+
+        const card = document.createElement('div');
+        card.className = 'food-card' + (pickedFoodId === c.id ? ' picked' : '');
+        card.innerHTML = `
+          <div class="food-card-top">
+            <div class="food-name-wrap">
+              <span class="food-emoji">${c.emoji || '🍽️'}</span>
+              <div>
+                <div class="food-title">${c.name}</div>
+                <div class="food-sub">${c.zhName || c.location}</div>
+              </div>
+            </div>
+            <div class="food-top-right">
+              <span class="status-badge ${st.open ? 'status-open' : 'status-closed'}">${st.open ? '● Open' : 'Closed'}</span>
+              <button class="fav-btn ${starred ? 'starred' : ''}" title="Toggle favorite">${starred ? '★' : '☆'}</button>
+            </div>
+          </div>
+          <div class="food-meta-row">
+            <div>📍 ${c.location}${c.travel ? ` · ${c.travel}` : ''}</div>
+            <div>🕒 ${c.hoursText}</div>
+            <div class="food-countdown">${st.detail}</div>
+          </div>
+          <div class="food-tags">
+            ${c.orderUrl ? `<span class="food-tag accent-tag">⚡ Mobile Order</span>` : ''}
+            ${(c.tags || []).map((t) => `<span class="food-tag">${t}</span>`).join('')}
+          </div>
+          <div class="food-actions">
+            ${c.orderUrl
+              ? `<a class="order-link-btn" href="${c.orderUrl}" target="_blank" rel="noopener noreferrer">Order Online ↗</a>`
+              : `<div class="walkin-pill">Walk-in / Counter Order</div>`}
+            <button class="map-jump-btn" title="Show on CUHK Map">📍 Map</button>
+          </div>
+        `;
+
+        card.querySelector('.fav-btn').addEventListener('click', () => {
+          if (favIds.has(c.id)) favIds.delete(c.id); else favIds.add(c.id);
+          try { localStorage.setItem(FAV_KEY, JSON.stringify([...favIds])); } catch (_) {}
+          renderFoodHub();
+        });
+
+        card.querySelector('.map-jump-btn').addEventListener('click', () => {
+          setHubOpen(false);
+          transitionToMap(c.id);
+        });
+
+        const orderBtn = card.querySelector('.order-link-btn');
+        if (orderBtn) orderBtn.addEventListener('click', () => recordRecent(c.id));
+
+        listEl.appendChild(card);
+      });
+    }
+
+    renderRecent();
+    renderFoodHub();
+    setInterval(() => { applyAutoLighting(); renderFoodHub(); if (campusMap) renderMapMarkers(); }, 60000);
+
+    document.getElementById('food-search').addEventListener('input', (e) => {
+      searchQuery = e.target.value;
+      renderFoodHub();
+    });
+
+    document.querySelectorAll('#food-filters .chip-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentFoodFilter = btn.dataset.filter;
+        pickedFoodId = null;
+        document.getElementById('picker-result').classList.remove('visible');
+        document.querySelectorAll('#food-filters .chip-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        renderFoodHub();
+      });
+    });
+
+    document.getElementById('random-food-btn').addEventListener('click', () => {
+      const hk = getHKTime();
+      const all = COLLEGE_CONFIG.canteens;
+      const openOnes = all.filter((c) => getCanteenStatus(c, hk).open);
+      const pool = openOnes.length > 0 ? openOnes : all;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      pickedFoodId = pick.id;
+
+      const resBox = document.getElementById('picker-result');
+      document.getElementById('picker-text').innerHTML = `<strong>${pick.emoji} Try ${pick.name}!</strong><div style="font-size:11px;color:var(--text-secondary);">${pick.location}</div>`;
+      const link = document.getElementById('picker-link');
+      if (pick.orderUrl) {
+        link.href = pick.orderUrl;
+        link.style.display = 'inline-block';
+      } else {
+        link.style.display = 'none';
+      }
+      resBox.classList.add('visible');
+
+      currentFoodFilter = 'all';
+      document.querySelectorAll('#food-filters .chip-btn').forEach((b) => b.classList.toggle('active', b.dataset.filter === 'all'));
+      renderFoodHub();
+      const pickedEl = document.querySelector('.food-card.picked');
+      if (pickedEl) pickedEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+
+    /* =========================================================================
+       INTERACTIVE 3D CUHK CAMPUS MAP (MAPLIBRE GL JS + OPENFREEMAP LIBERTY 3D)
+       ========================================================================= */
+    let campusMap = null;
+    let activeMapLayer = 'all';
+    let is3DMode = true;
+    let activePopup = null;
+    let mapLayerReady = false;
+    const registeredSprites = new Set();
+    const mapPlaceById = new Map();
+    const allMapPlaces = [];
+
+    function buildAllMapPlaces() {
+      allMapPlaces.length = 0;
+      mapPlaceById.clear();
+      COLLEGE_CONFIG.canteens.forEach((c) => allMapPlaces.push({ ...c, layer: 'food', searchStr: `${c.name} ${c.zhName} ${c.location} ${(c.tags || []).join(' ')}`.toLowerCase() }));
+      COLLEGE_CONFIG.colleges.forEach((c) => allMapPlaces.push({ ...c, layer: 'colleges', emoji: c.isCWC ? '⭐' : '🏛️', searchStr: `${c.code || ''} ${c.name} ${c.zhName} ${c.note}`.toLowerCase() }));
+      (COLLEGE_CONFIG.academic || []).forEach((c) => allMapPlaces.push({ ...c, layer: 'academic', emoji: '🏫', searchStr: `${c.code || ''} ${c.name} ${c.zhName} ${c.note}`.toLowerCase() }));
+      (COLLEGE_CONFIG.lib || []).forEach((c) => allMapPlaces.push({ ...c, layer: 'lib', emoji: c.id.startsWith('sp-') ? '🏟️' : '📚', searchStr: `${c.code || ''} ${c.name} ${c.zhName} ${c.note}`.toLowerCase() }));
+      (COLLEGE_CONFIG.living || []).forEach((c) => allMapPlaces.push({ ...c, layer: 'living', emoji: '🏠', searchStr: `${c.code || ''} ${c.name} ${c.zhName} ${c.note}`.toLowerCase() }));
+      COLLEGE_CONFIG.transit.forEach((c) => allMapPlaces.push({ ...c, layer: 'transit', emoji: '🚌', searchStr: `${c.code || ''} ${c.name} ${c.zhName} ${c.note}`.toLowerCase() }));
+      allMapPlaces.forEach((p) => mapPlaceById.set(p.id, p));
+    }
+    buildAllMapPlaces();
+
+    function ensurePinSprite(key, bg, border, diameter, emoji, fontSize) {
+      if (!campusMap || registeredSprites.has(key)) return;
+      const px = 2;
+      const pad = 10;
+      const size = (diameter + pad) * px;
+      const c = document.createElement('canvas');
+      c.width = size; c.height = size;
+      const ctx = c.getContext('2d');
+      const cx = size / 2, cy = size / 2, r = (diameter / 2) * px;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.45)';
+      ctx.shadowBlur = 8 * px;
+      ctx.shadowOffsetY = 2 * px;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = bg;
+      ctx.fill();
+      ctx.restore();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.lineWidth = 2.2 * px;
+      ctx.strokeStyle = border;
+      ctx.stroke();
+
+      ctx.font = `${fontSize * px}px "Apple Color Emoji", "Segoe UI Emoji", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(emoji, cx, cy + 1 * px);
+
+      const imgData = ctx.getImageData(0, 0, size, size);
+      campusMap.addImage(key, imgData, { pixelRatio: px });
+      registeredSprites.add(key);
+    }
+
+    const CANTEEN_SHORT_LABELS = {
+      cwchu: 'CWC Can', wscan: 'WS-Can', cafetolo: 'Cafe Tolo', thegreen: 'The Green',
+      uc: 'UC Can', anicegift: '賞茶', mianshanfang: '麵膳坊', iteeea: 'i.teeea 仙葉',
+      chungchi: 'CC Can', newasia: 'NA Can',
+      shho: 'SHHO Can', 'bfc-student': 'BFC Can', 'bfc-coffee': 'BFC Café', wuyeesun: 'WYS Can',
+      harmony: 'Harmony', cafeshaw: 'Café Shaw', ebeneezers: "Ebeneezer's", orchid: 'Orchid',
+      papercoffee: 'Paper&Coffee', inno330: 'Inno330', morningside: 'MC Café', 'lsk-snack': 'LSK Snack'
+    };
+
+    function getDistFromCWC(lat, lng) {
+      const R = 6371000;
+      const dLat = (lat - 22.42555) * Math.PI / 180;
+      const dLng = (lng - 114.20612) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(22.42555 * Math.PI / 180) * Math.cos(lat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+      const m = Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+      if (m < 45) return 'At CW Chu College';
+      const mins = Math.max(1, Math.round(m / 68));
+      return `🚶 ~${m >= 1000 ? (m / 1000).toFixed(2) + ' km' : m + ' m'} (~${mins} min walk from CWC)`;
+    }
+
+    const CWC_MAP_CENTER = [114.20616, 22.42536];
+    const CAMPUS_MAP_CENTER = [114.2068, 22.4197];
+    const CWC_MAP_SCALE = 1.35; // Meters per Three.js unit matching real-world CW Chu College footprint
+    const CWC_ROT_DEG = 172;
+    const CWC_COS_LAT = Math.cos(CWC_MAP_CENTER[1] * Math.PI / 180);
+    const CWC_HERO_VIEW = { center: CWC_MAP_CENTER, zoom: 19.6, pitch: 56, bearing: 186 };
+
+    function makeCwcMapPolyFromThree(threePts, rotDeg = CWC_ROT_DEG) {
+      const rad = rotDeg * Math.PI / 180;
+      const cosR = Math.cos(rad), sinR = Math.sin(rad);
+      const mPerLat = 111000, mPerLng = 111320 * CWC_COS_LAT;
+      const ring = threePts.map(([tx, tz]) => {
+        const mx = tx * CWC_MAP_SCALE;
+        const mz = tz * CWC_MAP_SCALE;
+        const rx = mx * cosR - mz * sinR;
+        const rz = mx * sinR + mz * cosR;
+        return [CWC_MAP_CENTER[0] + rx / mPerLng, CWC_MAP_CENTER[1] - rz / mPerLat];
+      });
+      ring.push(ring[0]);
+      return [ring];
+    }
+
+    function rectThree(x1, x2, z1, z2) {
+      return [[x1, z1], [x2, z1], [x2, z2], [x1, z2]];
+    }
+
+    function buildPopupHtml(item, hk) {
+      const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${item.coords[0]},${item.coords[1]}`;
+      const distStr = getDistFromCWC(item.coords[0], item.coords[1]);
+      if (item.layer === 'food') {
+        const st = getCanteenStatus(item, hk);
+        return `
+          <div class="popup-title">${item.emoji} ${item.name}</div>
+          <div class="popup-sub">${item.zhName}</div>
+          <div><strong style="color:${st.open ? '#4ade80' : '#94a3b8'};">${st.open ? '● Open Now' : 'Closed'}</strong> · ${st.detail}</div>
+          <div style="margin-top:3px;color:#cbd5e1;">📍 ${item.location}</div>
+          <div style="color:#94a3b8;font-size:11px;">🕒 ${item.hoursText}</div>
+          <div style="color:#e5b84b;font-size:11px;margin-top:2px;">${distStr}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${item.orderUrl ? `<a class="popup-btn" href="${item.orderUrl}" target="_blank" rel="noopener noreferrer">⚡ Order Online ↗</a>` : ''}
+            <a class="popup-btn" style="background:rgba(255,255,255,0.14);color:#f4f6f8 !important;" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">🧭 Directions ↗</a>
+          </div>
+        `;
+      }
+      return `
+        <div class="popup-title">${item.emoji} ${item.name}${item.code ? `<span class="popup-code">${item.code}</span>` : ''}</div>
+        <div class="popup-sub">${item.zhName}</div>
+        <div style="color:#cbd5e1;">${item.note}</div>
+        <div style="color:#e5b84b;font-size:11px;margin-top:3px;">${distStr}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${item.isCWC ? `<button class="popup-btn" data-enter-cwc="1" style="border:none;cursor:pointer;">🏛️ Enter 3D CWC View</button>` : ''}
+          <a class="popup-btn" style="background:rgba(255,255,255,0.14);color:#f4f6f8 !important;" href="${gmapsUrl}" target="_blank" rel="noopener noreferrer">🧭 Directions ↗</a>
+        </div>
+      `;
+    }
+
+    function openPlacePopup(item) {
+      if (!campusMap || !item || !item.coords) return;
+      if (hoverPopup) hoverPopup.remove();
+      if (activePopup) activePopup.remove();
+      activePopup = new window.maplibregl.Popup({ offset: 18, maxWidth: '285px' })
+        .setLngLat([item.coords[1], item.coords[0]])
+        .setHTML(buildPopupHtml(item, getHKTime()))
+        .addTo(campusMap);
+      const enterBtn = activePopup.getElement()?.querySelector('[data-enter-cwc]');
+      if (enterBtn) enterBtn.addEventListener('click', () => transitionToCWC());
+    }
+
+    let hoverPopup = null;
+    let activeView = 'cwc';
+    let isProgrammaticFly = false;
+    let flyGuardTimer = null;
+    const ZOOM_ENTER_CWC = 18.6;
+    const ZOOM_EXIT_CWC = 17.85;
+    const CWC_AUTO_RADIUS_M = 140;
+
+    const mapStageEl = document.getElementById('map-stage');
+    const btnViewCwc = document.getElementById('btn-view-cwc');
+    const btnViewMap = document.getElementById('btn-view-map');
+    const controlsHintEl = document.getElementById('controls-hint');
+    controlsHintEl.textContent = 'Drag to orbit CW Chu · Zoom out for CUHK Map';
+
+    function updateSwitcherUI(view) {
+      btnViewCwc.classList.toggle('active', view === 'cwc');
+      btnViewMap.classList.toggle('active', view === 'map');
+      controlsHintEl.style.opacity = view === 'cwc' ? '1' : '0';
+    }
+
+    function setPlacesVisible(visible) {
+      if (!campusMap || !mapLayerReady) return;
+      try {
+        campusMap.setPaintProperty('cuhk-places-layer', 'icon-opacity', visible ? 1 : 0);
+        campusMap.setPaintProperty('cuhk-places-layer', 'text-opacity', visible ? 1 : 0);
+      } catch (_) {}
+    }
+
+    function isNearCWC(lngLat) {
+      if (!lngLat) return false;
+      const dLat = (lngLat.lat - CWC_MAP_CENTER[1]) * 111000;
+      const dLng = (lngLat.lng - CWC_MAP_CENTER[0]) * 111320 * CWC_COS_LAT;
+      return Math.hypot(dLat, dLng) <= CWC_AUTO_RADIUS_M;
+    }
+
+    function startProgrammaticFly(durationMs = 1500) {
+      isProgrammaticFly = true;
+      if (flyGuardTimer) clearTimeout(flyGuardTimer);
+      if (campusMap) {
+        campusMap.once('moveend', () => {
+          isProgrammaticFly = false;
+          if (flyGuardTimer) { clearTimeout(flyGuardTimer); flyGuardTimer = null; }
+        });
+      }
+      flyGuardTimer = setTimeout(() => { isProgrammaticFly = false; flyGuardTimer = null; }, durationMs + 350);
+    }
+
+    function configureMapGestures(view) {
+      if (!campusMap) return;
+      if (view === 'cwc') {
+        campusMap.dragPan.disable();
+        campusMap.dragRotate.disable();
+        campusMap.boxZoom.disable();
+        campusMap.scrollZoom.enable({ around: 'center' });
+        campusMap.touchZoomRotate.enable({ around: 'center' });
+      } else {
+        campusMap.dragPan.enable();
+        campusMap.dragRotate.enable();
+        campusMap.boxZoom.enable();
+        campusMap.scrollZoom.enable();
+        campusMap.touchZoomRotate.enable();
+      }
+    }
+
+    function applyViewMode(view, { recenterCwc = false } = {}) {
+      if (activeView === view) return;
+      activeView = view;
+      updateSwitcherUI(view);
+      if (view === 'cwc') {
+        if (activePopup) activePopup.remove();
+        if (hoverPopup) hoverPopup.remove();
+        mapStageEl.classList.remove('hud-open');
+        setPlacesVisible(false);
+        configureMapGestures('cwc');
+        if (recenterCwc && campusMap) {
+          startProgrammaticFly(480);
+          campusMap.easeTo({
+            center: CWC_MAP_CENTER,
+            zoom: Math.max(19.15, campusMap.getZoom()),
+            pitch: Math.max(44, campusMap.getPitch()),
+            duration: 450,
+            essential: true
+          });
+        }
+      } else {
+        mapStageEl.classList.add('hud-open');
+        setPlacesVisible(true);
+        configureMapGestures('map');
+      }
+    }
+
+    function initCampusMap() {
+      if (campusMap || !window.maplibregl) return;
+      campusMap = new window.maplibregl.Map({
+        container: 'cuhk-3d-map',
+        style: 'https://tiles.openfreemap.org/styles/liberty',
+        center: CWC_HERO_VIEW.center,
+        zoom: CWC_HERO_VIEW.zoom,
+        pitch: CWC_HERO_VIEW.pitch,
+        bearing: CWC_HERO_VIEW.bearing,
+        minZoom: 13.5,
+        maxZoom: 21,
+        maxPitch: 78,
+        antialias: true
+      });
+
+      campusMap.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true }), 'top-right');
+
+      // Configure center-locked CWC 3D gestures & smooth 1-finger / left-drag turntable orbit with gentle inertia
+      configureMapGestures('cwc');
+      const mapCanvas = campusMap.getCanvas();
+      const activePointers = new Set();
+      let orbitDrag = null;
+      let velB = 0;
+      let velP = 0;
+      let inertiaRaf = null;
+
+      const stopInertia = () => {
+        if (inertiaRaf) { cancelAnimationFrame(inertiaRaf); inertiaRaf = null; }
+        velB = 0; velP = 0;
+      };
+
+      const runInertia = () => {
+        if (activeView !== 'cwc' || orbitDrag || (Math.abs(velB) < 0.03 && Math.abs(velP) < 0.03)) {
+          inertiaRaf = null;
+          return;
+        }
+        campusMap.jumpTo({
+          bearing: campusMap.getBearing() + velB,
+          pitch: Math.max(15, Math.min(76, campusMap.getPitch() + velP))
+        });
+        velB *= 0.80;
+        velP *= 0.80;
+        inertiaRaf = requestAnimationFrame(runInertia);
+      };
+
+      mapCanvas.addEventListener('pointerdown', (e) => {
+        activePointers.add(e.pointerId);
+        if (activePointers.size > 1) {
+          // 2+ fingers: yield cleanly to native pinch-zoom
+          orbitDrag = null;
+          stopInertia();
+          mapCanvas.style.cursor = '';
+          return;
+        }
+        if (activeView !== 'cwc' || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        stopInertia();
+        orbitDrag = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+        if (e.pointerType === 'mouse') mapCanvas.setPointerCapture(e.pointerId);
+        mapCanvas.style.cursor = 'grabbing';
+      });
+
+      mapCanvas.addEventListener('pointermove', (e) => {
+        if (!orbitDrag || activeView !== 'cwc' || activePointers.size !== 1 || e.pointerId !== orbitDrag.pointerId) return;
+        const dx = e.clientX - orbitDrag.lastX;
+        const dy = e.clientY - orbitDrag.lastY;
+        orbitDrag.lastX = e.clientX;
+        orbitDrag.lastY = e.clientY;
+        const dB = dx * 0.22;
+        const dP = -dy * 0.18;
+        velB = Math.max(-3.2, Math.min(3.2, velB * 0.45 + dB * 0.55));
+        velP = Math.max(-2.2, Math.min(2.2, velP * 0.45 + dP * 0.55));
+        campusMap.jumpTo({
+          bearing: campusMap.getBearing() + dB,
+          pitch: Math.max(15, Math.min(76, campusMap.getPitch() + dP))
+        });
+      });
+
+      const endOrbit = (e) => {
+        activePointers.delete(e.pointerId);
+        if (!orbitDrag || e.pointerId !== orbitDrag.pointerId) return;
+        orbitDrag = null;
+        mapCanvas.style.cursor = '';
+        if (activeView === 'cwc' && (Math.abs(velB) > 0.06 || Math.abs(velP) > 0.06)) {
+          inertiaRaf = requestAnimationFrame(runInertia);
+        }
+      };
+      mapCanvas.addEventListener('pointerup', endOrbit);
+      mapCanvas.addEventListener('pointercancel', endOrbit);
+
+      // Seamless zoom-threshold auto-switching with hysteresis (CUHK Map ↔ CWC 3D)
+      const handleZoomThreshold = () => {
+        if (isProgrammaticFly || !campusMap) return;
+        const z = campusMap.getZoom();
+        if (activeView === 'map' && z >= ZOOM_ENTER_CWC && isNearCWC(campusMap.getCenter())) {
+          applyViewMode('cwc', { recenterCwc: true });
+        } else if (activeView === 'cwc' && z <= ZOOM_EXIT_CWC) {
+          stopInertia();
+          orbitDrag = null;
+          applyViewMode('map');
+        }
+      };
+      campusMap.on('zoom', handleZoomThreshold);
+
+      campusMap.on('load', () => {
+        const style = campusMap.getStyle();
+        if (style && style.layers) {
+          style.layers.forEach((l) => {
+            if (l.type === 'symbol' && l.layout && l.layout['text-field']) {
+              const id = l.id || '';
+              if (id.includes('shield') || id.includes('ref') || id.includes('housenumber')) return;
+              try {
+                campusMap.setLayoutProperty(l.id, 'text-field', [
+                  'coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']
+                ]);
+                campusMap.setLayoutProperty(l.id, 'text-padding', 6);
+              } catch (_) {}
+            }
+          });
+
+          var b3dLayer = style.layers.find((l) => l.id === 'building-3d' || l.type === 'fill-extrusion');
+          if (b3dLayer) {
+            campusMap.setPaintProperty(b3dLayer.id, 'fill-extrusion-opacity', [
+              'interpolate', ['linear'], ['zoom'], 17.8, 0.90, 19.1, 0.0
+            ]);
+            campusMap.setPaintProperty(b3dLayer.id, 'fill-extrusion-vertical-gradient', true);
+            campusMap.setPaintProperty(b3dLayer.id, 'fill-extrusion-color', [
+              'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 12],
+              0, '#e6e0d6',
+              15, '#d8d2c7',
+              32, '#c5cbd4',
+              55, '#aab5c4'
+            ]);
+          }
+        }
+
+        // Unified Three.js CustomLayer rendering the full-detail CW Chu College natively inside MapLibre's 3D world
+        const modelAsMercator = window.maplibregl.MercatorCoordinate.fromLngLat(CWC_MAP_CENTER, 0);
+        const s = modelAsMercator.meterInMercatorCoordinateUnits() * CWC_MAP_SCALE;
+        const rotX = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+        const rotZ = new THREE.Matrix4().makeRotationZ(-CWC_ROT_DEG * Math.PI / 180);
+        const modelTransform = new THREE.Matrix4()
+          .makeTranslation(modelAsMercator.x, modelAsMercator.y, modelAsMercator.z)
+          .scale(new THREE.Vector3(s, -s, s))
+          .multiply(rotZ)
+          .multiply(rotX);
+
+        let customCamera = null;
+        let customRenderer = null;
+        const ensureSharedRenderer = (map, gl) => {
+          if (!customCamera) customCamera = new THREE.Camera();
+          if (!customRenderer) {
+            customRenderer = new THREE.WebGLRenderer({
+              canvas: map.getCanvas(),
+              context: gl,
+              antialias: true
+            });
+            customRenderer.autoClear = false;
+            customRenderer.outputColorSpace = THREE.SRGBColorSpace;
+            customRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+            customRenderer.toneMappingExposure = 1.06;
+          }
+        };
+
+        // Invisible WebGL depth-mask box over CW Chu College's OSM footprint:
+        // 1) Before building-3d: writes depth so generic grey OSM CW Chu extrusion draws ZERO pixels.
+        // 2) After building-3d: resets depth inside that box to far plane before rendering our full-detail Three.js model.
+        const blockerGeo = new THREE.BoxGeometry(76, 60, 48);
+        const blockerPreMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, side: THREE.DoubleSide });
+        const blockerResetMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, depthTest: true, depthFunc: THREE.AlwaysDepth, side: THREE.DoubleSide });
+        const blockerPreScene = new THREE.Scene();
+        const blockerPreMesh = new THREE.Mesh(blockerGeo, blockerPreMat);
+        blockerPreMesh.position.set(-10, 30, -2);
+        blockerPreMesh.frustumCulled = false;
+        blockerPreScene.add(blockerPreMesh);
+
+        const blockerResetScene = new THREE.Scene();
+        const blockerResetMesh = new THREE.Mesh(blockerGeo, blockerResetMat);
+        blockerResetMesh.position.set(-10, 30, -2);
+        blockerResetMesh.frustumCulled = false;
+        blockerResetScene.add(blockerResetMesh);
+
+        const getProjMat = (matrix) => {
+          const rawMat = Array.isArray(matrix)
+            ? matrix
+            : (matrix && matrix.defaultProjectionData ? matrix.defaultProjectionData.mainMatrix : matrix);
+          return new THREE.Matrix4().fromArray(rawMat).multiply(modelTransform);
+        };
+
+        const cwcBlockerLayer = {
+          id: 'cwc-osm-blocker',
+          type: 'custom',
+          renderingMode: '3d',
+          onAdd(map, gl) { ensureSharedRenderer(map, gl); },
+          render(gl, matrix) {
+            if (!customRenderer || !customCamera) return;
+            customCamera.projectionMatrix = getProjMat(matrix);
+            customRenderer.resetState();
+            customRenderer.render(blockerPreScene, customCamera);
+          }
+        };
+        if (b3dLayer) campusMap.addLayer(cwcBlockerLayer, b3dLayer.id);
+
+        const cwcThreeLayer = {
+          id: 'cwc-three-3d-layer',
+          type: 'custom',
+          renderingMode: '3d',
+          onAdd(map, gl) { ensureSharedRenderer(map, gl); },
+          render(gl, matrix) {
+            if (!customRenderer || !customCamera) return;
+            customCamera.projectionMatrix = getProjMat(matrix);
+            customRenderer.resetState();
+            if (b3dLayer) {
+              gl.depthRange(1.0, 1.0);
+              customRenderer.render(blockerResetScene, customCamera);
+              gl.depthRange(0.0, 1.0);
+              customRenderer.resetState();
+            }
+            customRenderer.render(scene, customCamera);
+          }
+        };
+        campusMap.addLayer(cwcThreeLayer);
+
+        // Invisible footprint hit-layer so clicking CW Chu College in Map mode flies smoothly into CWC 3D
+        campusMap.addSource('cwc-hit', {
+          type: 'geojson',
+          data: {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: makeCwcMapPolyFromThree(rectThree(-24, 18, -14, 19)) }
+          }
+        });
+        campusMap.addLayer({
+          id: 'cwc-hit-layer',
+          type: 'fill',
+          source: 'cwc-hit',
+          paint: { 'fill-opacity': 0 }
+        });
+        campusMap.on('mouseenter', 'cwc-hit-layer', () => {
+          if (activeView === 'map') campusMap.getCanvas().style.cursor = 'pointer';
+        });
+        campusMap.on('mouseleave', 'cwc-hit-layer', () => {
+          if (activeView === 'map') campusMap.getCanvas().style.cursor = '';
+        });
+        campusMap.on('click', 'cwc-hit-layer', () => {
+          if (activeView === 'map') transitionToCWC();
+        });
+
+        campusMap.addSource('cuhk-places', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] }
+        });
+
+        campusMap.addLayer({
+          id: 'cuhk-places-layer',
+          type: 'symbol',
+          source: 'cuhk-places',
+          layout: {
+            'icon-image': ['get', 'iconKey'],
+            'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.84, 16, 1.0, 18, 1.15],
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+            'text-field': ['get', 'shortLabel'],
+            'text-font': ['Noto Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 14.5, 9.5, 16.5, 11.5],
+            'text-offset': [0, 1.35],
+            'text-anchor': 'top',
+            'text-optional': true,
+            'text-allow-overlap': false,
+            'symbol-sort-key': ['get', 'sortKey']
+          },
+          paint: {
+            'icon-opacity': activeView === 'map' ? 1 : 0,
+            'icon-opacity-transition': { duration: 380 },
+            'text-opacity': activeView === 'map' ? 1 : 0,
+            'text-opacity-transition': { duration: 380 },
+            'text-color': '#111827',
+            'text-halo-color': 'rgba(255, 255, 255, 0.94)',
+            'text-halo-width': 1.6
+          }
+        });
+
+        campusMap.on('mousemove', 'cuhk-places-layer', (e) => {
+          if (activeView !== 'map') return;
+          campusMap.getCanvas().style.cursor = 'pointer';
+          const feat = e.features && e.features[0];
+          if (!feat) return;
+          const item = mapPlaceById.get(feat.properties.id);
+          if (!item) return;
+          if (activePopup && activePopup.isOpen()) return;
+          if (!hoverPopup) hoverPopup = new window.maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 18, maxWidth: '240px' });
+          hoverPopup
+            .setLngLat([item.coords[1], item.coords[0]])
+            .setHTML(`<div style="font-weight:700;font-size:12px;">${item.emoji} ${item.name}${item.code ? ` <span class="popup-code">${item.code}</span>` : ''}</div><div style="font-size:11px;color:#94a3b8;">${item.zhName}</div>`)
+            .addTo(campusMap);
+        });
+        campusMap.on('mouseleave', 'cuhk-places-layer', () => {
+          if (activeView !== 'map') return;
+          campusMap.getCanvas().style.cursor = '';
+          if (hoverPopup) hoverPopup.remove();
+        });
+        campusMap.on('click', 'cuhk-places-layer', (e) => {
+          if (activeView !== 'map') return;
+          const feat = e.features && e.features[0];
+          if (!feat) return;
+          const item = mapPlaceById.get(feat.properties.id);
+          if (item) openPlacePopup(item);
+        });
+
+        mapLayerReady = true;
+        renderMapMarkers();
+      });
+    }
+
+    function renderMapMarkers() {
+      if (!campusMap || !mapLayerReady) return;
+      const hk = getHKTime();
+      const features = [];
+
+      allMapPlaces.forEach((item) => {
+        if (!item.coords) return;
+        if (activeMapLayer !== 'all' && item.layer !== activeMapLayer) return;
+
+        let bg = '#0d9488', border = '#ffffff', dia = 23, fs = 11, sortKey = 1;
+        if (item.layer === 'food') {
+          const st = getCanteenStatus(item, hk);
+          bg = item.orderUrl ? '#e5b84b' : (st.open ? '#22c55e' : '#64748b');
+          dia = 26; fs = 13; sortKey = item.orderUrl ? 4 : 3;
+        } else if (item.layer === 'colleges') {
+          if (item.isCWC) { bg = '#b91c1c'; border = '#fde047'; dia = 32; fs = 16; sortKey = 10; }
+          else { bg = '#2563eb'; dia = 26; fs = 13; sortKey = 5; }
+        } else if (item.layer === 'lib') {
+          bg = '#d97706'; dia = 24; fs = 12; sortKey = 2;
+        } else if (item.layer === 'living') {
+          bg = '#ec4899'; dia = 24; fs = 12; sortKey = 2;
+        } else if (item.layer === 'transit') {
+          bg = '#7c3aed'; dia = 26; fs = 13; sortKey = 3;
+        }
+
+        const emoji = item.emoji || '📍';
+        const iconKey = `pin_${bg}_${dia}_${emoji}`;
+        ensurePinSprite(iconKey, bg, border, dia, emoji, fs);
+        const shortLabel = item.isCWC ? 'CW Chu' : (CANTEEN_SHORT_LABELS[item.id] || item.code || item.name);
+
+        features.push({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [item.coords[1], item.coords[0]] },
+          properties: { id: item.id, iconKey, sortKey, shortLabel }
+        });
+      });
+
+      const src = campusMap.getSource('cuhk-places');
+      if (src) src.setData({ type: 'FeatureCollection', features });
+      document.getElementById('map-count-label').textContent = `${features.length} CUHK locations · Click CW Chu 3D building to enter`;
+    }
+
+    function focusMapMarker(id) {
+      initCampusMap();
+      if (!campusMap) return;
+      activeMapLayer = 'all';
+      document.querySelectorAll('#map-filters .chip-btn').forEach((b) => b.classList.toggle('active', b.dataset.layer === 'all'));
+      renderMapMarkers();
+
+      const flyNow = () => {
+        const item = mapPlaceById.get(id);
+        if (item && item.coords) {
+          startProgrammaticFly(900);
+          campusMap.flyTo({ center: [item.coords[1], item.coords[0]], zoom: 17.5, pitch: is3DMode ? 60 : 0, duration: 900, essential: true });
+          openPlacePopup(item);
+        }
+      };
+
+      if (mapLayerReady) flyNow();
+      else campusMap.once('load', flyNow);
+    }
+
+    document.querySelectorAll('#map-filters .chip-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeMapLayer = btn.dataset.layer;
+        document.querySelectorAll('#map-filters .chip-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        renderMapMarkers();
+      });
+    });
+
+    const mapSearchInput = document.getElementById('map-search');
+    const mapSearchResults = document.getElementById('map-search-results');
+
+    mapSearchInput.addEventListener('input', (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      if (!q) { mapSearchResults.classList.remove('open'); mapSearchResults.innerHTML = ''; return; }
+      const matches = allMapPlaces.filter((p) => p.searchStr.includes(q)).slice(0, 10);
+      if (matches.length === 0) {
+        mapSearchResults.innerHTML = `<div class="map-search-item" style="color:var(--text-muted);cursor:default;">No matching CUHK locations</div>`;
+        mapSearchResults.classList.add('open');
+        return;
+      }
+      mapSearchResults.innerHTML = matches.map((p) => `
+        <div class="map-search-item" data-id="${p.id}">
+          <div><strong>${p.emoji} ${p.name}</strong>${p.code ? ` <span class="popup-code">${p.code}</span>` : ''}<br><small>${p.zhName}</small></div>
+          <small style="color:var(--accent);">Fly ↗</small>
+        </div>
+      `).join('');
+      mapSearchResults.classList.add('open');
+      mapSearchResults.querySelectorAll('.map-search-item[data-id]').forEach((row) => {
+        row.addEventListener('click', () => {
+          mapSearchResults.classList.remove('open');
+          mapSearchInput.value = '';
+          focusMapMarker(row.dataset.id);
+        });
+      });
+    });
+
+    mapSearchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const first = mapSearchResults.querySelector('.map-search-item[data-id]');
+        if (first) { first.click(); e.preventDefault(); }
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (mapSearchResults.classList.contains('open')) mapSearchResults.classList.remove('open');
+        else setHubOpen(false);
+      }
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.map-search-box')) mapSearchResults.classList.remove('open');
+    });
+
+    const toggle3DBtn = document.getElementById('map-toggle-3d');
+    toggle3DBtn.addEventListener('click', () => {
+      is3DMode = !is3DMode;
+      toggle3DBtn.classList.toggle('active', is3DMode);
+      toggle3DBtn.textContent = is3DMode ? '🧊 3D' : '🗺️ 2D';
+      if (campusMap) campusMap.easeTo({ pitch: is3DMode ? 55 : 0, bearing: is3DMode ? -18 : 0, duration: 600 });
+    });
+
+    document.getElementById('map-focus-cwc').addEventListener('click', () => focusMapMarker('col-cwchu'));
+    document.getElementById('map-reset-campus').addEventListener('click', () => {
+      if (campusMap) {
+        startProgrammaticFly(800);
+        campusMap.flyTo({ center: CAMPUS_MAP_CENTER, zoom: 15.5, pitch: is3DMode ? 55 : 0, bearing: is3DMode ? -18 : 0, duration: 800 });
+      }
+    });
+
+    /* =========================================================================
+       SEAMLESS SINGLE-CAMERA FLIGHT TRANSITIONS (CWC 3D ↔ CUHK 3D CAMPUS MAP)
+       ========================================================================= */
+    function transitionToMap(focusItemId = null) {
+      setHubOpen(false);
+      initCampusMap();
+      activeView = 'map';
+      updateSwitcherUI('map');
+      mapStageEl.classList.add('hud-open');
+      if (campusMap) {
+        configureMapGestures('map');
+        setPlacesVisible(true);
+        const targetPlace = focusItemId ? mapPlaceById.get(focusItemId) : null;
+        const endCenter = targetPlace && targetPlace.coords ? [targetPlace.coords[1], targetPlace.coords[0]] : CAMPUS_MAP_CENTER;
+        const endZoom = targetPlace ? 17.5 : 15.5;
+        const endPitch = is3DMode ? (targetPlace ? 60 : 55) : 0;
+        const endBearing = is3DMode ? -18 : 0;
+        startProgrammaticFly(1500);
+        campusMap.flyTo({
+          center: endCenter,
+          zoom: endZoom,
+          pitch: endPitch,
+          bearing: endBearing,
+          duration: 1500,
+          curve: 1.25,
+          essential: true
+        });
+        if (targetPlace) openPlacePopup(targetPlace);
+      }
+    }
+
+    function transitionToCWC() {
+      setHubOpen(false);
+      initCampusMap();
+      activeView = 'cwc';
+      updateSwitcherUI('cwc');
+      if (activePopup) activePopup.remove();
+      if (hoverPopup) hoverPopup.remove();
+      mapStageEl.classList.remove('hud-open');
+      if (campusMap) {
+        configureMapGestures('cwc');
+        setPlacesVisible(false);
+        startProgrammaticFly(1400);
+        campusMap.flyTo({
+          center: CWC_HERO_VIEW.center,
+          zoom: CWC_HERO_VIEW.zoom,
+          pitch: CWC_HERO_VIEW.pitch,
+          bearing: CWC_HERO_VIEW.bearing,
+          duration: 1400,
+          curve: 1.2,
+          essential: true
+        });
+      }
+    }
+
+    btnViewCwc.addEventListener('click', () => transitionToCWC());
+    btnViewMap.addEventListener('click', () => transitionToMap());
+
+    // Launch unified 3D world immediately on page load
+    initCampusMap();
+
+    /* =========================================================================
+       CURATED SHORTCUT LINKS (EXACT 4 LINKS) & CENTERED HUB CONTROLS
+       ========================================================================= */
+    const scGrid = document.getElementById('shortcuts-grid');
+    document.getElementById('shortcut-count').textContent = `${COLLEGE_CONFIG.shortcuts.length} links`;
+    COLLEGE_CONFIG.shortcuts.forEach((sc) => {
+      const tile = document.createElement('a');
+      tile.className = 'shortcut-tile';
+      tile.href = sc.url; tile.target = '_blank'; tile.rel = 'noopener noreferrer';
+      tile.innerHTML = `<span class="shortcut-icon">${sc.icon}</span><span class="shortcut-name">${sc.title}</span><span class="shortcut-meta">${sc.meta}</span>`;
+      scGrid.appendChild(tile);
+    });
+
+    const drawerEl = document.getElementById('hub-drawer');
+    const backdropEl = document.getElementById('hub-backdrop');
+
+    function setHubOpen(open) {
+      drawerEl.classList.toggle('collapsed', !open);
+      backdropEl.classList.toggle('hidden', !open);
+    }
+
+    function switchTab(tName) {
+      setHubOpen(true);
+      document.querySelectorAll('.hub-tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tName));
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tName}`));
+    }
+
+    document.querySelectorAll('.hub-tab').forEach((tab) => {
+      tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+    });
+
+    document.getElementById('toggle-drawer-btn').addEventListener('click', () => {
+      setHubOpen(drawerEl.classList.contains('collapsed'));
+    });
+    document.getElementById('close-drawer-btn').addEventListener('click', () => setHubOpen(false));
+    backdropEl.addEventListener('click', () => setHubOpen(false));
+
+    window.addEventListener('resize', () => {
+      if (campusMap) campusMap.resize();
+    });
+  </script>
+</body>
+</html>
